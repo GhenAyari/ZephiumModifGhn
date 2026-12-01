@@ -20,16 +20,26 @@ const harness = vi.hoisted(() => {
     tabsBootstrap: vi.fn(async () => {
       order.push("bootstrap");
     }),
+    tabsActivateInProfile: vi.fn(async (..._args: [string, string, string, string, string]) => ({
+      accepted: true,
+      operation_id: null,
+    })),
+    settle: vi.fn(async (admission: Promise<unknown>) => {
+      await admission;
+      return { outcome: "applied" };
+    }),
   };
 });
 
 vi.mock("svelte", () => ({ flushSync: harness.flushSync }));
+vi.mock("$domain/operations", () => ({ settle: harness.settle }));
 vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
     tabsBootstrap: harness.tabsBootstrap,
     tabsOpen: vi.fn(),
     tabsActivate: vi.fn(),
+    tabsActivateInProfile: harness.tabsActivateInProfile,
     tabsClose: vi.fn(),
     tabsNavigate: vi.fn(),
     tabsReload: vi.fn(),
@@ -106,6 +116,16 @@ describe("Svelte tab state lifecycle", () => {
     delete harness.listeners.presentation;
     harness.flushSync.mockClear();
     harness.tabsBootstrap.mockClear();
+    harness.tabsActivateInProfile.mockReset();
+    harness.tabsActivateInProfile.mockImplementation(async () => ({
+      accepted: true,
+      operation_id: null,
+    }));
+    harness.settle.mockReset();
+    harness.settle.mockImplementation(async (admission: Promise<unknown>) => {
+      await admission;
+      return { outcome: "applied" };
+    });
     for (const stop of harness.stops) stop.mockClear();
   });
 
@@ -160,12 +180,20 @@ describe("Svelte tab state lifecycle", () => {
         spaces: [spaceFixture("space-a", "Main")],
         active_space_id: "space-a",
         nodes: [],
-        tabs: [tab("a", 2), tab("b", 2)],
+        tabs: [tab("a", 2), { ...tab("b", 2), keep_alive: true, keep_alive_available: true }],
         active: "a",
         split_group: null,
       },
     });
     state.openTabMenu("b", 10, 20);
+
+    const { commands } = await import("$shared/ipc/bindings");
+    expect(commands.tabMenuPopup).toHaveBeenCalledWith(
+      "b",
+      10,
+      20,
+      expect.objectContaining({ keep_alive: true, keep_alive_available: true }),
+    );
 
     expect(state.takeMenuTargetUrl()).toBe("https://b.example/");
     expect(state.takeMenuTargetUrl()).toBeNull();
@@ -210,4 +238,135 @@ describe("Svelte tab state lifecycle", () => {
 
     state.dispose();
   });
+
+  it("activates a projected foreign tab with one scoped command and no optimistic state", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({ payload: projectedSnapshot(2) });
+    state.activateProjected("tab-b", "profile-b", "space-b");
+    await vi.waitFor(() => expect(harness.tabsActivateInProfile).toHaveBeenCalledOnce());
+    expect(harness.tabsActivateInProfile).toHaveBeenCalledWith(
+      "window-a",
+      "profile-a",
+      revision(2),
+      "profile-b",
+      "tab-b",
+    );
+    expect(state.activeId()).toBe("tab-a");
+    expect(state.profile()?.id).toBe("profile-a");
+    state.dispose();
+  });
+
+  it("refuses absent targets and bounds stale projection recovery to one bootstrap", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({ payload: projectedSnapshot(2) });
+    state.activateProjected("missing", "profile-b", "space-b");
+    expect(harness.tabsActivateInProfile).not.toHaveBeenCalled();
+    harness.settle.mockResolvedValueOnce({ outcome: "rejected" });
+    state.activateProjected("tab-b", "profile-b", "space-b");
+    await vi.waitFor(() => expect(harness.tabsBootstrap).toHaveBeenCalledTimes(2));
+    expect(harness.tabsActivateInProfile).toHaveBeenCalledOnce();
+    expect(state.activeId()).toBe("tab-a");
+    state.dispose();
+  });
+
+  it("retries a still projected target once after an authoritative resync", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({ payload: projectedSnapshot(2) });
+    harness.settle.mockResolvedValueOnce({ outcome: "rejected" });
+    harness.tabsBootstrap.mockImplementationOnce(async () => {
+      harness.listeners.items?.({ payload: projectedSnapshot(3) });
+    });
+    state.activateProjected("tab-b", "profile-b", "space-b");
+    await vi.waitFor(() => expect(harness.tabsActivateInProfile).toHaveBeenCalledTimes(2));
+    expect(harness.tabsActivateInProfile.mock.calls[0]?.[2]).toBe(revision(2));
+    expect(harness.tabsActivateInProfile.mock.calls[1]?.[2]).toBe(revision(3));
+    expect(state.activeId()).toBe("tab-a");
+    state.dispose();
+  });
+
+  it("coalesces rapid projected clicks while an activation is unsettled", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({ payload: projectedSnapshot(2) });
+    let release!: (value: { accepted: boolean; operation_id: null }) => void;
+    harness.tabsActivateInProfile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    state.activateProjected("tab-b", "profile-b", "space-b");
+    state.activateProjected("tab-a", "profile-a", "space-a");
+    state.activateProjected("tab-c", "profile-c", "space-c");
+    expect(harness.tabsActivateInProfile).toHaveBeenCalledOnce();
+    release({ accepted: true, operation_id: null });
+    await vi.waitFor(() => expect(harness.tabsActivateInProfile).toHaveBeenCalledTimes(2));
+    expect(harness.tabsActivateInProfile.mock.calls[1]?.[4]).toBe("tab-c");
+    state.dispose();
+  });
+
+  it("drops queued foreign selections when the chrome lifecycle ends", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({ payload: projectedSnapshot(2) });
+    let release!: (value: { accepted: boolean; operation_id: null }) => void;
+    harness.tabsActivateInProfile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    state.activateProjected("tab-b", "profile-b", "space-b");
+    state.activateProjected("tab-c", "profile-c", "space-c");
+    state.dispose();
+    release({ accepted: true, operation_id: null });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(harness.tabsActivateInProfile).toHaveBeenCalledOnce();
+  });
 });
+
+function projectedSnapshot(value: number): ItemsState {
+  return {
+    projection_revision: revision(value),
+    profile: { id: "profile-a", name: "Personal", kind: "default" },
+    spaces: [spaceFixture("space-a", "Main")],
+    active_space_id: "space-a",
+    nodes: [
+      { id: "tab-a", parent_id: null, section: "today", kind: { type: "tab", tab_id: "tab-a" } },
+    ],
+    tabs: [tab("tab-a", value)],
+    active: "tab-a",
+    split_group: null,
+    cross_profile: {
+      window_id: "window-a",
+      profiles: ["a", "b", "c"].map((suffix) => ({
+        id: `profile-${suffix}`,
+        name: `Profile ${suffix}`,
+        spaces: [
+          {
+            id: `space-${suffix}`,
+            name: "Main",
+            nodes: [
+              {
+                id: `tab-${suffix}`,
+                parent_id: null,
+                section: "today",
+                kind: {
+                  type: "tab",
+                  title: "Same title",
+                  profile_id: `profile-${suffix}`,
+                  space_id: `space-${suffix}`,
+                  keep_alive: false,
+                },
+              },
+            ],
+          },
+        ],
+      })),
+    },
+  };
+}

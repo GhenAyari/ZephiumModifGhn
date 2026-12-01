@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Zephium profile lifecycle test</title>
+    <style>
+      body { max-width: 680px; margin: 2rem auto; font: 16px system-ui; }
+      label { display: block; margin: 1rem 0; }
+      input, textarea { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+      textarea { height: 7rem; }
+      button { margin: .4rem .4rem .4rem 0; }
+      output { font-weight: bold; }
+      #mutable { padding: .7rem; background: #ddeeff; }
+      #scroll-target { margin-top: 1200px; }
+    </style>
+  </head>
+  <body>
+    <h1>Profile lifecycle test</h1>
+    <p>Use the same URL in three regular test profiles. Do not use real account data.</p>
+    <p>Document token: <output id="document-token"></output></p>
+    <p>Document creations in this profile: <output id="creations"></output></p>
+    <p>Memory-only JavaScript counter: <output id="counter">0</output></p>
+    <button id="increment">Increment counter</button>
+    <button id="mutate">Mutate DOM</button>
+    <p id="mutable">Original DOM text</p>
+    <label>Profile label (synthetic)<input id="marker" autocomplete="off" /></label>
+    <label>Unsaved form input<input id="form" autocomplete="off" /></label>
+    <label>Unsaved textarea<textarea id="notes"></textarea></label>
+    <button id="save-marker">Store synthetic profile marker</button>
+    <p>Cookie: <output id="cookie"></output></p>
+    <p>Local storage: <output id="local"></output></p>
+    <p>Session storage: <output id="session"></output></p>
+    <p>Current scroll Y: <output id="scroll">0</output></p>
+    <p id="scroll-target">Scroll target</p>
+    <script>
+      const token = crypto.randomUUID();
+      const creations = Number(sessionStorage.getItem("zephium-test-creations") || "0") + 1;
+      sessionStorage.setItem("zephium-test-creations", String(creations));
+      document.querySelector("#document-token").textContent = token;
+      document.querySelector("#creations").textContent = String(creations);
+      document.querySelector("#local").textContent = localStorage.getItem("zephium-test-marker") || "(empty)";
+      document.querySelector("#session").textContent = sessionStorage.getItem("zephium-test-marker") || "(empty)";
+      document.querySelector("#cookie").textContent = document.cookie || "(empty)";
+      let counter = 0;
+      document.querySelector("#increment").onclick = () => {
+        document.querySelector("#counter").textContent = String(++counter);
+      };
+      document.querySelector("#mutate").onclick = () => {
+        document.querySelector("#mutable").textContent = `Mutated in ${token}`;
+      };
+      document.querySelector("#save-marker").onclick = () => {
+        const marker = document.querySelector("#marker").value;
+        localStorage.setItem("zephium-test-marker", marker);
+        sessionStorage.setItem("zephium-test-marker", marker);
+        document.cookie = `zephium-test-marker=${encodeURIComponent(marker)}; SameSite=Lax; path=/`;
+        document.querySelector("#local").textContent = marker;
+        document.querySelector("#session").textContent = marker;
+        document.querySelector("#cookie").textContent = document.cookie;
+      };
+      addEventListener("scroll", () => {
+        document.querySelector("#scroll").textContent = String(Math.round(scrollY));
+      }, { passive: true });
+    </script>
+  </body>
+</html>

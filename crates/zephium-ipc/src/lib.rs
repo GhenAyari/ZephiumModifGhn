@@ -16,6 +16,10 @@ pub use zoom::*;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct TabView {
     pub id: String,
+    #[serde(default)]
+    pub keep_alive: bool,
+    #[serde(default)]
+    pub keep_alive_available: bool,
     /// Process-local monotonically increasing projection revision, encoded as
     /// fixed-width hexadecimal so JavaScript can compare it without losing
     /// integer precision. Privileged chrome rejects an older per-tab delta
@@ -646,9 +650,59 @@ pub struct SidebarNodeView {
     pub kind: SidebarNodeKindView,
 }
 
+/// Sidebar-only metadata. Foreign-profile pages never contribute their URL,
+/// permissions, native availability, or privileged tab actions here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CrossProfileSidebarView {
+    pub window_id: String,
+    pub profiles: Vec<CrossProfileSidebarProfileView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CrossProfileSidebarProfileView {
+    pub id: String,
+    pub name: String,
+    pub spaces: Vec<CrossProfileSidebarSpaceView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CrossProfileSidebarSpaceView {
+    pub id: String,
+    pub name: String,
+    /// Pre-order folder and tab records, partitioned by section.
+    pub nodes: Vec<CrossProfileSidebarNodeView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct CrossProfileSidebarNodeView {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub section: SidebarSectionView,
+    pub kind: CrossProfileSidebarNodeKindView,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CrossProfileSidebarNodeKindView {
+    Folder {
+        name: String,
+    },
+    Tab {
+        title: String,
+        profile_id: String,
+        space_id: String,
+        keep_alive: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 pub struct ItemsState {
     pub projection_revision: String,
+    /// Absent in older snapshots and private scope. Regular tab metadata is
+    /// display-only; activation still validates the exact current revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub cross_profile: Option<CrossProfileSidebarView>,
     /// `None` is reserved for the frame's cold pre-bootstrap state. Native
     /// snapshots are emitted only with an exact focused profile and space.
     pub profile: Option<ProfileView>,

@@ -188,7 +188,7 @@ use zephium_core::extensions::{
 use zephium_core::geometry::{Rect, Size};
 #[cfg(not(target_os = "macos"))]
 use zephium_core::ids::ScriptId;
-use zephium_core::ids::{ExtensionInstallId, ItemId, ProfileId};
+use zephium_core::ids::{ExtensionInstallId, ItemId, ProfileId, WindowId};
 #[cfg(not(target_os = "macos"))]
 use zephium_core::injection::MatchSet;
 use zephium_core::ports::blocker::{BlockerCompiler as _, BlockerShutdownOutcome};
@@ -2082,6 +2082,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             tabs_bootstrap,
             tabs_open,
             tabs_activate,
+            tabs_activate_in_profile,
             tabs_close,
             tabs_set_essential,
             essentials_keep,
@@ -3198,6 +3199,61 @@ fn tabs_activate(
         return rejected_operation();
     }
     dispatch_with_id(caller.app_handle(), &shell, &id, Command::Activate)
+}
+
+/// An explicit tab selection from trusted chrome. A matching profile ID alone
+/// grants no access: the actor checks window, projection generation and the
+/// tab's authoritative Space ownership before changing the focused scope.
+#[tauri::command]
+#[specta::specta]
+fn tabs_activate_in_profile(
+    caller: WebviewWindow,
+    shell: State<'_, Handle>,
+    window_id: String,
+    expected_profile_id: String,
+    expected_revision: String,
+    profile_id: String,
+    id: String,
+) -> zephium_ipc::OperationAdmission {
+    if !authorize(&caller, CallerPolicy::Main, "tabs_activate_in_profile")
+        || !bounded(&window_id, 20)
+        || !bounded(&expected_profile_id, MAX_ITEM_ID_BYTES)
+        || !bounded(&profile_id, MAX_ITEM_ID_BYTES)
+        || !bounded(&id, MAX_ITEM_ID_BYTES)
+        || expected_revision.len() != 32
+        || !expected_revision
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return rejected_operation();
+    }
+    let (Ok(window), Some(expected_profile), Some(profile), Some(tab)) = (
+        window_id.parse::<WindowId>(),
+        ProfileId::parse(&expected_profile_id),
+        ProfileId::parse(&profile_id),
+        ItemId::parse(&id),
+    ) else {
+        return rejected_operation();
+    };
+    if window == 0
+        || window.to_string() != window_id
+        || expected_profile.to_string() != expected_profile_id
+        || profile.to_string() != profile_id
+        || tab.to_string() != id
+    {
+        return rejected_operation();
+    }
+    dispatch_operation(
+        caller.app_handle(),
+        &shell,
+        Command::ActivateInProfile {
+            window,
+            expected_profile,
+            expected_revision,
+            profile,
+            id: tab,
+        },
+    )
 }
 
 #[tauri::command]
@@ -4545,6 +4601,12 @@ fn execute_tab_menu_action(
             },
         ),
         "unkeep" => dispatch_operation(app, &shell, keep(false)),
+        "keepAlive" => {
+            dispatch_operation(app, &shell, Command::SetTabKeepAlive { id, enabled: true })
+        }
+        "stopKeepAlive" => {
+            dispatch_operation(app, &shell, Command::SetTabKeepAlive { id, enabled: false })
+        }
         "split" => dispatch_operation(
             app,
             &shell,
@@ -6738,7 +6800,7 @@ const BOOKMARK_MENU_ACTION_IDS: [&str; 6] = [
     "bookmarkmenu.removeFolder",
 ];
 
-const TAB_MENU_ACTION_IDS: [&str; 14] = [
+const TAB_MENU_ACTION_IDS: [&str; 16] = [
     "tabmenu.reload",
     "tabmenu.duplicate",
     "tabmenu.copyLink",
@@ -6753,6 +6815,8 @@ const TAB_MENU_ACTION_IDS: [&str; 14] = [
     "tabmenu.unmute",
     "tabmenu.stopCapture",
     "tabmenu.clearSiteData",
+    "tabmenu.keepAlive",
+    "tabmenu.stopKeepAlive",
 ];
 const TAB_MENU_CLEAR_SITE_DATA: usize = 13;
 
@@ -6760,6 +6824,10 @@ const TAB_MENU_CLEAR_SITE_DATA: usize = 13;
 /// it. Only availability: the shell checks every action again.
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 struct TabMenuContext {
+    #[serde(default)]
+    keep_alive: bool,
+    #[serde(default)]
+    keep_alive_available: bool,
     /// A web page is loaded, so it can be copied, duplicated or bookmarked.
     page: bool,
     can_split: bool,
@@ -6949,6 +7017,19 @@ fn build_tab_menu(
     } else {
         item(4, "Add to Essentials", context.page)?
     };
+    let keep_alive = if context.keep_alive {
+        item(15, "Stop Keep Alive", true)?
+    } else {
+        item(
+            14,
+            if context.keep_alive_available {
+                "Keep Alive"
+            } else {
+                "Keep Alive (limit reached)"
+            },
+            context.keep_alive_available,
+        )?
+    };
     let split = item(6, "Open in Split View", context.can_split)?;
     let mute = if !zephium_engine::page_mute_supported() {
         None
@@ -6982,6 +7063,7 @@ fn build_tab_menu(
         &clear_site_data,
         &first,
         &keep,
+        &keep_alive,
         &split,
     ];
     if let Some(move_to) = &move_to {
@@ -9707,7 +9789,9 @@ mod tests {
                 "tabmenu.mute",
                 "tabmenu.unmute",
                 "tabmenu.stopCapture",
-                "tabmenu.clearSiteData"
+                "tabmenu.clearSiteData",
+                "tabmenu.keepAlive",
+                "tabmenu.stopKeepAlive"
             ]
         );
         assert_eq!(

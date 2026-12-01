@@ -9,12 +9,28 @@ impl Shell {
                 self.operation_stop_media_capture(item, navigation)
             }
             Command::SetTabMuted { id, muted } => self.operation_set_tab_muted(id, muted),
+            Command::SetTabKeepAlive { id, enabled } => {
+                self.operation_set_tab_keep_alive(id, enabled)
+            }
             Command::MediaPlayer { id, action } => self.operation_media_player(id, action),
             Command::ShowBrowserPage(page) => self.operation_show_browser_page(page),
             Command::WorkPaneShow { target, rect } => self.operation_work_pane_show(target, rect),
             Command::WorkPaneHide => self.operation_work_pane_hide(),
             Command::Open => self.operation_open(),
             Command::Activate(id) => self.operation_activate(id),
+            Command::ActivateInProfile {
+                window,
+                expected_profile,
+                expected_revision,
+                profile,
+                id,
+            } => self.operation_activate_in_profile(
+                window,
+                expected_profile,
+                &expected_revision,
+                profile,
+                id,
+            ),
             Command::Close(id) => self.operation_close(id),
             Command::SetTabEssential {
                 id,

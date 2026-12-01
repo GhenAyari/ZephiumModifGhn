@@ -122,7 +122,8 @@ fn switching_shows_the_other_profile_and_returns_to_where_it_left() {
         shell.partition_of(opened),
         Partition::Persistent(owner) if owner == work
     ));
-    assert!(engine.calls().contains(&format!("close {first}")));
+    assert!(!engine.calls().contains(&format!("close {first}")));
+    assert!(shell.items.tab(first).unwrap().has_view());
     assert_eq!(last(&screen).profile.unwrap().id, work.to_string());
     shell.persist();
     let saved = store.saved.lock().unwrap().clone().unwrap();
@@ -138,7 +139,333 @@ fn switching_shows_the_other_profile_and_returns_to_where_it_left() {
     shell.handle_operation(Command::SwitchProfile(personal));
     assert_eq!(window_profile(&shell), personal);
     assert_eq!(active_id(&screen), first);
+    assert!(shell.items.tab(first).unwrap().has_view());
+    assert!(!engine.calls().contains(&format!("close {first}")));
+    assert_eq!(
+        engine
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with(&format!("create {first} ")))
+            .count(),
+        1
+    );
     assert!(shell.filtered_session_for_profile_deletion(work).is_some());
+}
+
+#[test]
+fn rapid_profile_switching_retains_live_views() {
+    let (mut shell, engine, screen, _store) = browsed();
+    let first_profile = window_profile(&shell);
+    let first = active_id(&screen);
+    navigate_and_commit(&mut shell, first, "first.example");
+    let second_profile = create(&mut shell, "Second");
+    let third_profile = create(&mut shell, "Third");
+    shell.handle_operation(Command::SwitchProfile(second_profile));
+    let second = active_id(&screen);
+    navigate_and_commit(&mut shell, second, "second.example");
+    shell.handle_operation(Command::SwitchProfile(third_profile));
+    let third = active_id(&screen);
+    navigate_and_commit(&mut shell, third, "third.example");
+
+    for profile in [
+        first_profile,
+        second_profile,
+        third_profile,
+        second_profile,
+        first_profile,
+    ] {
+        assert_ne!(
+            shell
+                .handle_operation(Command::SwitchProfile(profile))
+                .outcome,
+            OperationOutcome::Rejected
+        );
+    }
+    assert_eq!(active_id(&screen), first);
+    for id in [first, second, third] {
+        assert!(shell.items.tab(id).unwrap().has_view());
+        assert!(!engine.calls().contains(&format!("close {id}")));
+    }
+}
+
+#[test]
+fn keep_alive_is_scoped_bounded_and_released_on_close() {
+    let (mut shell, _engine, screen, _store) = browsed();
+    let mut kept = Vec::new();
+    for index in 0..super::super::view_lifecycle::KEEP_ALIVE_LIMIT {
+        if index > 0 {
+            assert_ne!(
+                shell.handle_operation(Command::Open).outcome,
+                OperationOutcome::Rejected
+            );
+        }
+        let id = active_id(&screen);
+        assert_eq!(
+            shell
+                .handle_operation(Command::SetTabKeepAlive { id, enabled: true })
+                .outcome,
+            OperationOutcome::Applied
+        );
+        kept.push(id);
+    }
+    shell.handle_operation(Command::Open);
+    let extra = active_id(&screen);
+    let refused = shell.handle_operation(Command::SetTabKeepAlive {
+        id: extra,
+        enabled: true,
+    });
+    assert_eq!(refused.outcome, OperationOutcome::Rejected);
+    assert_eq!(refused.reason, OperationReason::ItemLimitReached);
+    assert!(!shell.residency.keep_alive.contains(&extra));
+
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: kept[0],
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::NoOp
+    );
+    assert_ne!(
+        shell.handle_operation(Command::Close(kept[0])).outcome,
+        OperationOutcome::Rejected
+    );
+    assert!(!shell.residency.keep_alive.contains(&kept[0]));
+    shell.handle_operation(Command::Activate(extra));
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: extra,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
+}
+
+#[test]
+fn keep_alive_refuses_foreign_and_private_tabs() {
+    let (mut shell, _engine, screen, _store) = browsed();
+    let original = active_id(&screen);
+    let other = create(&mut shell, "Other");
+    shell.handle_operation(Command::SwitchProfile(other));
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: original,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    shell.handle(Command::Run("window.newPrivate".into()));
+    let private = active_id(&screen);
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: private,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    assert!(shell.residency.keep_alive.is_empty());
+}
+
+#[test]
+fn explicit_cross_profile_activation_selects_exact_tab_and_keeps_other_commands_scoped() {
+    let (mut shell, engine, screen, _store) = browsed();
+    let personal = window_profile(&shell);
+    let personal_tab = active_id(&screen);
+    navigate_and_commit(&mut shell, personal_tab, "personal.example");
+    let work = create(&mut shell, "Work");
+    shell.handle_operation(Command::SwitchProfile(work));
+    let work_tab = active_id(&screen);
+    shell.handle_operation(Command::SwitchProfile(personal));
+    let window = shell.windows.focused().unwrap().id;
+    let revision = last(&screen).projection_revision;
+    shell.windows.focused_mut().unwrap().splits =
+        Some(zephium_core::split::Pane::leaf(personal_tab));
+
+    assert_eq!(
+        shell.handle_operation(Command::Activate(work_tab)).outcome,
+        OperationOutcome::Rejected
+    );
+    let result = shell.handle_operation(Command::ActivateInProfile {
+        window,
+        expected_profile: personal,
+        expected_revision: revision,
+        profile: work,
+        id: work_tab,
+    });
+    assert_ne!(result.outcome, OperationOutcome::Rejected);
+    assert_eq!(window_profile(&shell), work);
+    assert!(shell.windows.focused().unwrap().splits.is_none());
+    assert_eq!(active_id(&screen), work_tab);
+    assert!(shell.items.tab(personal_tab).unwrap().has_view());
+    assert!(!engine.calls().contains(&format!("close {personal_tab}")));
+    assert_eq!(shell.partition_of(work_tab), Partition::Persistent(work));
+    assert_eq!(
+        shell
+            .handle_operation(Command::Activate(personal_tab))
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    shell.handle_operation(Command::Open);
+    assert_eq!(shell.profile_of_item(active_id(&screen)), Some(work));
+}
+
+#[test]
+fn cross_profile_activation_uses_the_tabs_space_not_the_remembered_space() {
+    let (mut shell, _engine, screen, _store) = browsed();
+    let personal = window_profile(&shell);
+    let work = create(&mut shell, "Work");
+    shell.handle_operation(Command::SwitchProfile(work));
+    let first_space = shell.windows.focused().unwrap().space;
+    let created = shell.handle_operation(Command::Space(Box::new(crate::SpaceCommand::Create {
+        name: "Other".into(),
+        look: Default::default(),
+    })));
+    assert_ne!(created.outcome, OperationOutcome::Rejected);
+    let target_space = shell.windows.focused().unwrap().space;
+    let target_tab = active_id(&screen);
+    assert_ne!(target_space, first_space);
+    navigate_and_commit(&mut shell, target_tab, "work.example");
+    shell.handle_operation(Command::Space(Box::new(crate::SpaceCommand::Switch(
+        first_space,
+    ))));
+    shell.handle_operation(Command::SwitchProfile(personal));
+
+    let result = shell.handle_operation(Command::ActivateInProfile {
+        window: shell.windows.focused().unwrap().id,
+        expected_profile: personal,
+        expected_revision: last(&screen).projection_revision,
+        profile: work,
+        id: target_tab,
+    });
+    assert_ne!(result.outcome, OperationOutcome::Rejected);
+    assert_eq!(shell.windows.focused().unwrap().space, target_space);
+    assert_eq!(active_id(&screen), target_tab);
+}
+
+#[test]
+fn projected_activation_can_select_another_space_of_the_current_profile() {
+    let (mut shell, _engine, screen, _store) = browsed();
+    let profile = window_profile(&shell);
+    let first_space = shell.windows.focused().unwrap().space;
+    shell.handle_operation(Command::Space(Box::new(crate::SpaceCommand::Create {
+        name: "Other".into(),
+        look: Default::default(),
+    })));
+    let target_space = shell.windows.focused().unwrap().space;
+    let target_tab = active_id(&screen);
+    navigate_and_commit(&mut shell, target_tab, "other.example");
+    shell.handle_operation(Command::Space(Box::new(crate::SpaceCommand::Switch(
+        first_space,
+    ))));
+    let result = shell.handle_operation(Command::ActivateInProfile {
+        window: shell.windows.focused().unwrap().id,
+        expected_profile: profile,
+        expected_revision: last(&screen).projection_revision,
+        profile,
+        id: target_tab,
+    });
+    assert_ne!(result.outcome, OperationOutcome::Rejected);
+    assert_eq!(shell.windows.focused().unwrap().space, target_space);
+    assert_eq!(active_id(&screen), target_tab);
+}
+
+#[test]
+fn cross_profile_activation_refuses_wrong_owner_window_and_stale_projection() {
+    let (mut shell, _engine, screen, _store) = browsed();
+    let personal = window_profile(&shell);
+    let personal_tab = active_id(&screen);
+    let work = create(&mut shell, "Work");
+    shell.handle_operation(Command::SwitchProfile(work));
+    let work_tab = active_id(&screen);
+    shell.handle_operation(Command::SwitchProfile(personal));
+    let window = shell.windows.focused().unwrap().id;
+    let revision = last(&screen).projection_revision;
+    for (candidate_window, candidate_profile, candidate_id, candidate_revision) in [
+        (window + 1, work, work_tab, revision.as_str()),
+        (window, personal, work_tab, revision.as_str()),
+        (window, work, personal_tab, revision.as_str()),
+        (window, work, ItemId::from(0), revision.as_str()),
+        (window, work, work_tab, "00000000000000000000000000000000"),
+    ] {
+        let result = shell.handle_operation(Command::ActivateInProfile {
+            window: candidate_window,
+            expected_profile: personal,
+            expected_revision: candidate_revision.into(),
+            profile: candidate_profile,
+            id: candidate_id,
+        });
+        assert_eq!(result.outcome, OperationOutcome::Rejected);
+        assert_eq!(window_profile(&shell), personal);
+        assert_eq!(active_id(&screen), personal_tab);
+    }
+    assert_eq!(
+        shell
+            .handle_operation(Command::ActivateInProfile {
+                window,
+                expected_profile: work,
+                expected_revision: revision.clone(),
+                profile: work,
+                id: work_tab,
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    shell.handle(Command::Run("window.newPrivate".into()));
+    assert_eq!(
+        shell
+            .handle_operation(Command::ActivateInProfile {
+                window,
+                expected_profile: personal,
+                expected_revision: revision.clone(),
+                profile: work,
+                id: work_tab,
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    shell.handle_operation(Command::SwitchProfile(personal));
+    shell.handle_operation(Command::SwitchProfile(work));
+    shell.handle_operation(Command::SwitchProfile(personal));
+    assert_eq!(
+        shell
+            .handle_operation(Command::ActivateInProfile {
+                window,
+                expected_profile: personal,
+                expected_revision: revision,
+                profile: work,
+                id: work_tab,
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
+    shell.apply_profile_tombstone(work);
+    assert!(last(&screen)
+        .cross_profile
+        .as_ref()
+        .is_some_and(|sidebar| sidebar
+            .profiles
+            .iter()
+            .all(|entry| entry.id != work.to_string())));
+    let current_revision = last(&screen).projection_revision;
+    assert_eq!(
+        shell
+            .handle_operation(Command::ActivateInProfile {
+                window,
+                expected_profile: personal,
+                expected_revision: current_revision,
+                profile: work,
+                id: work_tab,
+            })
+            .outcome,
+        OperationOutcome::Rejected
+    );
 }
 
 #[test]
@@ -153,6 +480,15 @@ fn a_profile_tombstone_clears_only_that_profiles_destination_entries() {
     let personal_tab = active_id(&screen);
     commit_url(&mut shell, personal_tab, destination);
     present_committed(&mut shell, personal_tab, destination);
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: personal_tab,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
     let personal = window_profile(&shell);
     let work = create(&mut shell, "Work");
     shell.handle_operation(Command::SwitchProfile(work));
@@ -160,6 +496,15 @@ fn a_profile_tombstone_clears_only_that_profiles_destination_entries() {
     assert_eq!(shell.profile_of_item(work_tab), Some(work));
     commit_url(&mut shell, work_tab, destination);
     present_committed(&mut shell, work_tab, destination);
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: work_tab,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
     shell.handle_operation(Command::SwitchProfile(personal));
     assert_eq!(window_profile(&shell), personal);
     assert!(shell.new_tab_destinations.contains_key(&personal_tab));
@@ -168,6 +513,8 @@ fn a_profile_tombstone_clears_only_that_profiles_destination_entries() {
     shell.apply_profile_tombstone(work);
 
     assert!(shell.items.tab(work_tab).is_none());
+    assert!(!shell.residency.keep_alive.contains(&work_tab));
+    assert!(shell.residency.keep_alive.contains(&personal_tab));
     assert!(!shell.new_tab_destinations.contains_key(&work_tab));
     assert_eq!(
         shell
@@ -180,11 +527,12 @@ fn a_profile_tombstone_clears_only_that_profiles_destination_entries() {
 
 #[test]
 fn switching_from_a_private_window_leaves_private_first() {
-    let (mut shell, _engine, _screen, _store) = browsed();
+    let (mut shell, _engine, screen, _store) = browsed();
     let personal = window_profile(&shell);
     let work = create(&mut shell, "Work");
     shell.handle(Command::Run("window.newPrivate".into()));
     assert!(shell.private_shown());
+    assert!(last(&screen).cross_profile.is_none());
     assert!(shell.profiles_view().unwrap().private);
     assert_eq!(
         shell.profiles_view().unwrap().current,
@@ -337,6 +685,32 @@ fn profile_steps_accumulate_while_browser_return_is_pending() {
     assert_eq!(window_profile(&shell), third);
     assert_eq!(shell.active_browser_page(), None);
     assert!(shell.browser_after_return.is_none());
+}
+
+#[test]
+fn cross_profile_activation_awaits_internal_page_return_without_losing_target() {
+    let (mut shell, _engine, chrome, screen) = setup_with_async_chrome();
+    shell.handle(Command::Bootstrap);
+    let personal = window_profile(&shell);
+    let work = create(&mut shell, "Work");
+    shell.handle_operation(Command::SwitchProfile(work));
+    let work_tab = active_id(&screen);
+    shell.handle_operation(Command::SwitchProfile(personal));
+    shell.handle(Command::ShowBrowserPage(Some(crate::BrowserPage::Settings)));
+    let window = shell.windows.focused().unwrap().id;
+    let result = shell.handle_operation(Command::ActivateInProfile {
+        window,
+        expected_profile: personal,
+        expected_revision: last(&screen).projection_revision,
+        profile: work,
+        id: work_tab,
+    });
+    assert_eq!(result.outcome, OperationOutcome::Deferred);
+    assert_eq!(window_profile(&shell), personal);
+    let (return_revision, _) = chrome.complete_browser_return(true);
+    shell.browser_chrome_restored(return_revision, true);
+    assert_eq!(window_profile(&shell), work);
+    assert_eq!(active_id(&screen), work_tab);
 }
 
 #[test]

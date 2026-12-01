@@ -306,6 +306,9 @@ impl Shell {
             .recent
             .retain(|id| self.items.tab(*id).is_some());
         self.residency
+            .keep_alive
+            .retain(|id| self.items.tab(*id).is_some());
+        self.residency
             .last_focus
             .retain(|id, _| self.items.tab(*id).is_some());
         self.last_visits

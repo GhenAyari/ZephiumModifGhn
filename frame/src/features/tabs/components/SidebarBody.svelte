@@ -10,6 +10,7 @@
   import { TabSelection } from "../lib/tab-selection.svelte";
   import SpaceBar from "./SpaceBar.svelte";
   import SpacePeek from "./SpacePeek.svelte";
+  import AllProfilesList from "./AllProfilesList.svelte";
   import { remember } from "../lib/space-memory";
   import { arrive, spaceSwipe, stepSpace } from "../lib/space-swipe";
   import { openOnBackgroundMiddleClick } from "../lib/middle-click";
@@ -40,6 +41,23 @@
   let todayOrder = $state.raw<string[]>([]);
   const rangeOrder = $derived([...pinnedOrder, ...todayOrder]);
   let spacePanelOpen = $state(false);
+  let profileFilter = $state("all");
+  const profileGroups = $derived(tabs.crossProfile()?.profiles ?? []);
+  const allMode = $derived(
+    !splitting &&
+      tabs.profile()?.kind !== "incognito" &&
+      profileGroups.length > 1 &&
+      profileFilter !== "current" &&
+      profileFilter !== tabs.profile()?.id,
+  );
+  $effect(() => {
+    if (
+      profileFilter !== "all" &&
+      profileFilter !== "current" &&
+      !profileGroups.some((group) => group.id === profileFilter)
+    )
+      profileFilter = "all";
+  });
 
   // Private browsing keeps one space, so it has no switcher.
   const spaced = $derived(tabs.profile()?.kind !== "incognito" && tabs.activeSpace() !== undefined);
@@ -80,7 +98,7 @@
 </script>
 
 <!--
-  The only scrolling region in the chrome. Everything above it is pinned so a
+  The active Space's scrolling region. Everything above it is pinned so a
   long tab list can never push a scrollbar up alongside the navigation row.
 
   Pinned tabs are separated by a rule rather than a heading: the rule says
@@ -88,21 +106,52 @@
   the difference by having no close control.
 -->
 <!-- Opening a tab never scrolls away with the tabs it adds to. -->
-{#if spaced}<SpaceBar {extras} onOpenChange={(open) => (spacePanelOpen = open)} />{:else}<div
-    class="new-tab-slot"
-    data-cascade
-    style:--cascade={0}
-  >
-    <button type="button" class="new-tab" onclick={tabs.open}>
-      <Icon icon={Add01Icon} size={16} />
-      <span>{m.new_tab()}</span>
-    </button>
-    {@render extras?.()}
-  </div>{/if}
+{#if tabs.profile()?.kind !== "incognito" && profileGroups.length > 1}
+  <div class="profile-filter">
+    <label for="sidebar-profile-filter">{m.section_profiles()}</label>
+    <select
+      id="sidebar-profile-filter"
+      value={profileFilter}
+      onchange={(event) => (profileFilter = event.currentTarget.value)}
+    >
+      <option value="all">{m.tool_all()}</option>
+      <option value="current">{m.settings_current_profile()}</option>
+      {#each profileGroups as group (group.id)}
+        <option value={group.id}>{group.name} · {group.id.slice(-4)}</option>
+      {/each}
+    </select>
+    {#if allMode}
+      <button
+        type="button"
+        class="filter-new-tab"
+        title={`${m.new_tab()} · ${tabs.profile()?.name ?? ""}`}
+        aria-label={`${m.new_tab()} · ${tabs.profile()?.name ?? ""}`}
+        onclick={tabs.open}
+      >
+        <Icon icon={Add01Icon} size={16} />
+      </button>
+      {@render extras?.()}
+    {/if}
+  </div>
+{/if}
+<div hidden={allMode} inert={allMode}>
+  {#if spaced}<SpaceBar
+      extras={allMode ? undefined : extras}
+      onOpenChange={(open) => (spacePanelOpen = open)}
+    />{:else}<div class="new-tab-slot" data-cascade style:--cascade={0}>
+      <button type="button" class="new-tab" onclick={tabs.open}>
+        <Icon icon={Add01Icon} size={16} />
+        <span>{m.new_tab()}</span>
+      </button>
+      {#if !allMode}{@render extras?.()}{/if}
+    </div>{/if}
+</div>
 
 <div
   bind:this={stage}
   class="space-stage"
+  hidden={allMode}
+  inert={allMode}
   use:spaceSwipe={{ canStep, step: stepSpace, sheet: () => sheet, peek: (on) => (peeking = on) }}
 >
   <div bind:this={sheet} class="space-sheet">
@@ -150,6 +199,11 @@
     {#if peeking && after}<SpacePeek space={after} side="next" />{/if}
   </div>
 </div>
+{#if allMode}<AllProfilesList
+    groups={profileGroups}
+    filter={profileFilter}
+    onSelect={(id, profile, space) => tabs.activateProjected(id, profile, space)}
+  />{/if}
 
 <style>
   /* The spaces side by side as one sheet; only the middle one is the list. */
@@ -160,6 +214,55 @@
     flex-direction: column;
     min-height: 0;
     overflow: clip;
+  }
+
+  .space-stage[hidden] {
+    display: none;
+  }
+
+  .profile-filter {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px var(--sidebar-inset);
+    color: var(--color-muted);
+    font-size: 11px;
+  }
+
+  .profile-filter label {
+    padding-inline: 8px;
+  }
+
+  .profile-filter select {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--color-label-secondary);
+    font: inherit;
+  }
+
+  .filter-new-tab {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--color-muted);
+  }
+
+  .profile-filter select:focus-visible,
+  .filter-new-tab:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+
+  .filter-new-tab:hover {
+    background: var(--row-hover);
+    color: var(--color-text);
   }
 
   .space-sheet {

@@ -19,6 +19,7 @@ const native = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   reorder: vi.fn(),
+  activate: vi.fn(),
 }));
 
 vi.mock("$shared/ipc/bindings", async () => {
@@ -28,6 +29,7 @@ vi.mock("$shared/ipc/bindings", async () => {
     tabsBootstrap: async () => {},
     tabsOpen: native.open.mockImplementation(ok),
     tabsClose: native.close.mockImplementation(ok),
+    tabsActivateInProfile: native.activate.mockImplementation(ok),
     spacesSwitch: native.switchTo.mockImplementation(ok),
     spacesStep: native.step.mockImplementation(ok),
     spacesCreate: native.create.mockImplementation(ok),
@@ -99,6 +101,53 @@ test("the row names the space and its plus opens a tab, with no pager beside the
   expect(native.open).toHaveBeenCalledOnce();
   expect(screen.container.querySelector(".space-dots, .space-dot")).toBeNull();
   expect(screen.container.querySelectorAll(".space-bar button")).toHaveLength(2);
+});
+
+test("all profiles shows foreign tabs while retaining the hidden active presentation row", async () => {
+  const screen = await mount();
+  const profiles = ["p", "b", "c"].map((id) => ({
+    id,
+    name: `Profile ${id}`,
+    spaces: [
+      {
+        id: id === "p" ? "home" : `space-${id}`,
+        name: "Main",
+        nodes: [
+          {
+            id: id === "p" ? "a" : `tab-${id}`,
+            parent_id: null,
+            section: "today" as const,
+            kind: {
+              type: "tab" as const,
+              title: "Same title",
+              profile_id: id,
+              space_id: id === "p" ? "home" : `space-${id}`,
+              keep_alive: false,
+            },
+          },
+        ],
+      },
+    ],
+  }));
+  project({ cross_profile: { window_id: "window-a", profiles } });
+  await expect
+    .poll(() => screen.container.querySelectorAll("[data-cross-profile-tab-id]").length)
+    .toBe(3);
+  expect(screen.container.querySelector(".space-stage")?.hasAttribute("hidden")).toBe(true);
+  expect(screen.container.querySelectorAll('[data-zephium-tab-id="a"]')).toHaveLength(1);
+  await screen.getByRole("button", { name: "Same title — Profile b b" }).click();
+  await expect.poll(() => native.activate.mock.calls.length).toBe(1);
+  expect(native.activate).toHaveBeenCalledWith("window-a", "p", expect.any(String), "b", "tab-b");
+  expect(tabs.activeId()).toBe("a");
+
+  const filter = screen.container.querySelector<HTMLSelectElement>("#sidebar-profile-filter")!;
+  filter.value = "current";
+  filter.dispatchEvent(new Event("change", { bubbles: true }));
+  await expect
+    .poll(() => screen.container.querySelectorAll("[data-cross-profile-tab-id]").length)
+    .toBe(0);
+  expect(screen.container.querySelector(".space-stage")?.hasAttribute("hidden")).toBe(false);
+  expect(screen.container.querySelectorAll('[data-zephium-tab-id="a"]')).toHaveLength(1);
 });
 
 test("middle-click opens a tab only on the empty list background", async () => {

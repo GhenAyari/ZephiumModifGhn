@@ -56,6 +56,7 @@ fn mini(hosts: bool) -> Mini {
         .store(hosts, std::sync::atomic::Ordering::Release);
     let chrome = Arc::new(WindowChrome::default());
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

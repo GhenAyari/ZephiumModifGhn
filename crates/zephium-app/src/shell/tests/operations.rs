@@ -1490,6 +1490,7 @@ fn find_follows_the_page_in_front_and_answers_only_for_it() {
     let engine = Arc::new(FakeEngine::default());
     let results: Arc<Mutex<Vec<zephium_ipc::FindResultView>>> = Arc::default();
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

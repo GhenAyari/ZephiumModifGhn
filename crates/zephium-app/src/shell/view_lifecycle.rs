@@ -12,6 +12,7 @@ use zephium_core::ports::engine::MemoryPressure;
 // memory pressure is the real budget. Pages are never force-discarded: the
 // engine probe still vetoes anything a reload would lose.
 pub(super) const WARM_VIEW_LIMIT: usize = 2;
+pub(super) const KEEP_ALIVE_LIMIT: usize = 8;
 pub(super) const LIVE_VIEW_PRESSURE_LIMIT: usize = 24;
 pub(super) const LIVE_VIEW_ABSOLUTE_LIMIT: usize = 64;
 const _: () = assert!(LIVE_VIEW_ABSOLUTE_LIMIT >= LIVE_VIEW_PRESSURE_LIMIT + MAX_VISIBLE_PANES);
@@ -189,6 +190,7 @@ impl NotificationSleepState {
 }
 
 pub(super) struct ResidencyState {
+    pub(super) keep_alive: std::collections::HashSet<ItemId>,
     sleeping: bool,
     notifications: NotificationSleepState,
     exceptions: Vec<String>,
@@ -229,6 +231,7 @@ pub(super) struct ResidencyState {
 impl Default for ResidencyState {
     fn default() -> Self {
         Self {
+            keep_alive: std::collections::HashSet::new(),
             sleeping: true,
             // macOS never admits Notifications and has no native grant catalog.
             // Windows must observe WebView2's durable native decisions.
@@ -358,6 +361,41 @@ pub(super) struct CrashState {
 }
 
 impl Shell {
+    pub(super) fn operation_set_tab_keep_alive(
+        &mut self,
+        id: ItemId,
+        enabled: bool,
+    ) -> OperationDisposition {
+        if !self.item_in_focused_scope(id)
+            || self
+                .profile_of_item(id)
+                .is_none_or(|profile| self.incognito_profile(profile))
+            || self
+                .items
+                .tab(id)
+                .is_none_or(|tab| tab.content != zephium_core::item::TabContent::Web)
+        {
+            return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
+        }
+        if self.residency.keep_alive.contains(&id) == enabled {
+            return operation_result(OperationOutcome::NoOp, OperationReason::StateUnchanged);
+        }
+        if enabled && self.residency.keep_alive.len() >= KEEP_ALIVE_LIMIT {
+            return operation_result(
+                OperationOutcome::Rejected,
+                OperationReason::ItemLimitReached,
+            );
+        }
+        if enabled {
+            self.residency.keep_alive.insert(id);
+            self.cancel_discard_probe(id);
+        } else {
+            self.residency.keep_alive.remove(&id);
+        }
+        self.maintain_views();
+        self.project_items();
+        operation_result(OperationOutcome::Applied, OperationReason::MutationApplied)
+    }
     pub(super) fn apply_performance_setting(&mut self, key: &str, value: &str) {
         if key.starts_with("performance.") {
             self.residency.apply_setting(key, value);
@@ -1052,6 +1090,11 @@ impl Shell {
     /// OS killing renderers outright, may still discard. A page that keeps
     /// running is not asked: the probe would refuse it, and over and over.
     fn wants_discard(&self, id: ItemId, live_count: usize, warm: &Warmth) -> bool {
+        if self.residency.keep_alive.contains(&id)
+            && self.residency.memory_pressure != MemoryPressure::Critical
+        {
+            return false;
+        }
         if self.site_kept_awake(id, false) || self.keeps_running(id) {
             return false;
         }
@@ -1350,6 +1393,7 @@ impl Shell {
     /// Whether a live page could be asked to sleep, idle time aside.
     fn may_sleep(&self, id: ItemId, shown: &std::collections::HashSet<ItemId>) -> bool {
         self.residency.sleeping
+            && !self.residency.keep_alive.contains(&id)
             && !self.site_kept_awake(id, self.residency.dormant_sent.contains(&id))
             && !self.keeps_running(id)
             && !shown.contains(&id)

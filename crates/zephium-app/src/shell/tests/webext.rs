@@ -141,6 +141,7 @@ fn the_store_button_answers_only_for_the_listing_in_front() {
     let engine = Arc::new(FakeEngine::default());
     let clicks: Arc<Mutex<Vec<zephium_ipc::WebExtensionStoreClickView>>> = Arc::default();
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

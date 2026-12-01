@@ -27,9 +27,11 @@ fn tab(id: ItemId, parent: Option<ItemId>, placement: Placement, host: &str) -> 
 fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
     let profile = ProfileId::from(41_001);
     let foreign_profile = ProfileId::from(41_002);
+    let third_profile = ProfileId::from(41_003);
     let space = SpaceId::from(42_001);
     let sibling_space = SpaceId::from(42_002);
     let foreign_space = SpaceId::from(42_003);
+    let third_space = SpaceId::from(42_004);
 
     let favorite_folder = ItemId::from(43_001);
     let favorite_child = ItemId::from(43_002);
@@ -41,6 +43,7 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
     let today_child = ItemId::from(43_008);
     let sibling_tab = ItemId::from(43_009);
     let foreign_tab = ItemId::from(43_010);
+    let third_tab = ItemId::from(43_011);
 
     let favorites = Placement::Favorites { space };
     let pinned = Placement::Space {
@@ -64,6 +67,11 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
                     name: "Foreign".into(),
                     kind: ProfileKind::Named,
                 },
+                PersistedProfile {
+                    id: third_profile,
+                    name: "Third".into(),
+                    kind: ProfileKind::Named,
+                },
             ],
             spaces: vec![
                 PersistedSpace {
@@ -82,6 +90,12 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
                     id: foreign_space,
                     profile: foreign_profile,
                     name: "Foreign".into(),
+                    look: Default::default(),
+                },
+                PersistedSpace {
+                    id: third_space,
+                    profile: third_profile,
+                    name: "Third".into(),
                     look: Default::default(),
                 },
             ],
@@ -126,6 +140,15 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
                     },
                     "foreign.example",
                 ),
+                tab(
+                    third_tab,
+                    None,
+                    Placement::Space {
+                        space: third_space,
+                        section: SpaceSection::Today,
+                    },
+                    "foreign.example",
+                ),
             ],
             active_space: Some(space),
             active_item: Some(today_root),
@@ -146,7 +169,7 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
         .unwrap()
         .insert("tabs.startup".into(), "continue".into());
 
-    let (mut shell, _engine, screen) = setup_with(store);
+    let (mut shell, engine, screen) = setup_with(store);
     shell.handle(Command::Bootstrap);
     let state = last(&screen);
 
@@ -273,4 +296,60 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
             true
         }
     }));
+
+    let cross = state
+        .cross_profile
+        .expect("regular main window has cross-profile sidebar");
+    assert_eq!(
+        cross.window_id,
+        shell.windows.focused().unwrap().id.to_string()
+    );
+    assert_eq!(cross.profiles.len(), 3);
+    assert_eq!(cross.profiles[0].spaces.len(), 2);
+    assert_eq!(
+        cross.profiles[1].spaces[0].nodes[0].id,
+        foreign_tab.to_string()
+    );
+    assert_eq!(
+        cross.profiles[2].spaces[0].nodes[0].id,
+        third_tab.to_string()
+    );
+    for group in &cross.profiles {
+        for space in &group.spaces {
+            for node in &space.nodes {
+                if let CrossProfileSidebarNodeKindView::Tab {
+                    profile_id,
+                    space_id,
+                    ..
+                } = &node.kind
+                {
+                    assert_eq!(profile_id, &group.id);
+                    assert_eq!(space_id, &space.id);
+                }
+            }
+        }
+    }
+    let json = serde_json::to_string(&cross).unwrap();
+    assert!(!json.contains("https://"));
+    assert!(!json.contains("cookie"));
+    let calls = engine.calls();
+    shell.project_items();
+    assert_eq!(
+        engine.calls(),
+        calls,
+        "sidebar projection does not create views"
+    );
+    assert!(shell.items.set_title(foreign_tab, "Updated title".into()));
+    shell.project_tab(foreign_tab);
+    let changed = last(&screen);
+    assert_ne!(changed.projection_revision, state.projection_revision);
+    let foreign = &changed.cross_profile.unwrap().profiles[1].spaces[0].nodes[0];
+    assert!(matches!(
+        &foreign.kind,
+        CrossProfileSidebarNodeKindView::Tab { title, .. } if title == "Updated title"
+    ));
+    assert!(changed
+        .tabs
+        .iter()
+        .all(|tab| tab.id != foreign_tab.to_string()));
 }

@@ -18,6 +18,7 @@ export const spaces = () => state.spaces;
 export const activeSpaceId = () => state.active_space_id;
 export const activeSpace = () => state.spaces.find((space) => space.id === state.active_space_id);
 export const sidebarNodes = () => state.nodes;
+export const crossProfile = () => state.cross_profile ?? null;
 export const activeTab = (): TabView | undefined =>
   state.tabs.find((tab) => tab.id === state.active);
 
@@ -106,6 +107,8 @@ export function dispose() {
   if (!initialized && initializing === null && unlisten === null) return;
 
   lifecycle += 1;
+  projectedEpoch += 1;
+  nextProjected = null;
   initialized = false;
   initializing = null;
   unlisten?.();
@@ -114,6 +117,78 @@ export function dispose() {
 
 export const open = () => void commands.tabsOpen();
 export const activate = (id: string) => void commands.tabsActivate(id);
+type ProjectedTarget = { id: string; profile: string; space: string };
+let nextProjected: ProjectedTarget | null = null;
+let activatingProjected = false;
+let projectedEpoch = 0;
+
+function projectedTarget(target: ProjectedTarget) {
+  const sidebar = state.cross_profile;
+  if (!sidebar || state.profile?.kind === "incognito" || !state.profile) return null;
+  const group = sidebar.profiles.find((profile) => profile.id === target.profile);
+  const space = group?.spaces.find((space) => space.id === target.space);
+  const node = space?.nodes.find((node) => node.id === target.id);
+  if (
+    node?.kind.type !== "tab" ||
+    node.kind.profile_id !== target.profile ||
+    node.kind.space_id !== target.space
+  )
+    return null;
+  return {
+    window: sidebar.window_id,
+    expectedProfile: state.profile.id,
+    revision: state.projection_revision,
+  };
+}
+
+async function sendProjected(target: ProjectedTarget, epoch: number) {
+  for (let attempt = 0; attempt < 2 && epoch === projectedEpoch; attempt += 1) {
+    const scope = projectedTarget(target);
+    if (!scope) return;
+    const result = await settle(
+      commands.tabsActivateInProfile(
+        scope.window,
+        scope.expectedProfile,
+        scope.revision,
+        target.profile,
+        target.id,
+      ),
+      8000,
+    );
+    if (epoch !== projectedEpoch) return;
+    if (result.outcome !== "rejected") return;
+    // One bounded resync for a stale projection. A deleted or moved target is
+    // refused by projectedTarget on the next pass; no local active state changes.
+    try {
+      await commands.tabsBootstrap();
+    } catch {
+      return;
+    }
+    if (epoch !== projectedEpoch) return;
+    if (state.projection_revision === scope.revision) return;
+  }
+}
+
+async function drainProjected() {
+  activatingProjected = true;
+  const epoch = projectedEpoch;
+  try {
+    while (nextProjected && epoch === projectedEpoch) {
+      const target = nextProjected;
+      nextProjected = null;
+      await sendProjected(target, epoch);
+    }
+  } finally {
+    activatingProjected = false;
+    if (nextProjected) void drainProjected();
+  }
+}
+
+/** Latest click wins while the actor settles a prior selection. */
+export function activateProjected(id: string, profile: string, space: string) {
+  nextProjected = { id, profile, space };
+  if (!activatingProjected) void drainProjected();
+}
 export const close = (id: string) => void commands.tabsClose(id);
 /** The window's one tab, with nothing open in it yet. Closing it would only
  *  put another empty tab in its place, so it offers no close. */
@@ -177,6 +252,8 @@ function tabMenuContext(id: string, mediaOnly = false): TabMenuContext {
     muted: tab?.audio?.muted ?? false,
     capture: tab?.capture?.navigation_id ?? null,
     media_only: mediaOnly,
+    keep_alive: tab?.keep_alive ?? false,
+    keep_alive_available: tab?.keep_alive_available ?? false,
   };
 }
 

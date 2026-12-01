@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn keep_alive_prevents_normal_sleep_and_discard_until_disabled() {
+    let (mut shell, _engine, screen) = setup();
+    shell.residency.warm_view_limit = 0;
+    shell.residency.live_view_pressure_limit = 1;
+    shell.residency.dormant_min = std::time::Duration::ZERO;
+    shell.residency.discard_idle_min = std::time::Duration::ZERO;
+    shell.handle(Command::Bootstrap);
+    let retained = active_id(&screen);
+    navigate_and_commit(&mut shell, retained, "retained.example");
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: retained,
+                enabled: true
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
+    shell.handle(Command::Open);
+    let current = active_id(&screen);
+    navigate_and_commit(&mut shell, current, "current.example");
+    shell.handle(Command::Tick);
+    assert!(shell.items.tab(retained).unwrap().has_view());
+    assert!(!shell.residency.dormant_sent.contains(&retained));
+    assert!(!shell.residency.discard_probes.contains_key(&retained));
+
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: retained,
+                enabled: false
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
+    assert!(shell.residency.discard_probes.contains_key(&retained));
+}
+
+#[test]
 fn final_discard_veto_preserves_view_and_replays_latest_foreground_navigation() {
     let (mut shell, engine, screen) = setup();
     shell.residency.warm_view_limit = 1;

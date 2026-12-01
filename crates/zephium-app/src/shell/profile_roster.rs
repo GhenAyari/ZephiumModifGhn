@@ -1,7 +1,8 @@
 //! Persistent profiles the person makes, names, draws and switches between.
 //! A switch shows another profile in the window the way private browsing
-//! shows its own: the profile left behind keeps its tabs but not its pages.
+//! shows its own: the profile left behind keeps its pages while resources allow.
 
+use super::tabs::unix_millis;
 use super::*;
 use zephium_core::profiles::{profile_name, ProfileAvatar, ProfileAvatarStyle};
 use zephium_ipc::{ProfileAvatarStyleView, ProfileAvatarView, ProfileEntryView, ProfilesView};
@@ -269,6 +270,87 @@ impl Shell {
     }
 
     pub(super) fn operation_switch_profile(&mut self, profile: ProfileId) -> OperationDisposition {
+        self.operation_switch_profile_to(profile, None)
+    }
+
+    /// The sole cross-profile tab admission path. Its expected revision is the
+    /// exact Items projection offered to trusted chrome, not page-provided data.
+    /// Other tab commands continue to require the focused profile and Space.
+    pub(super) fn operation_activate_in_profile(
+        &mut self,
+        window: WindowId,
+        expected_profile: ProfileId,
+        expected_revision: &str,
+        profile: ProfileId,
+        id: ItemId,
+    ) -> OperationDisposition {
+        let valid_window = self.windows.focused().is_some_and(|focused| {
+            focused.id == window
+                && focused.kind == WindowKind::Main
+                && focused.profile == expected_profile
+        });
+        let valid_revision = self
+            .presentation
+            .last_items
+            .try_borrow()
+            .ok()
+            .and_then(|last| {
+                last.as_ref()
+                    .map(|items| items.projection_revision == expected_revision)
+            })
+            .unwrap_or(false);
+        let target_space = match self.items.get(id).map(|item| item.placement) {
+            Some(Placement::Favorites { space } | Placement::Space { space, .. }) => Some(space),
+            _ => None,
+        };
+        let target_space = target_space.filter(|space| self.item_in_scope(id, profile, *space));
+        // Returning from a browser-owned page republishes Items before the
+        // queued command runs. Only that actor-owned replay may use the
+        // revision admitted before return; ownership is checked again below.
+        if !valid_window
+            || (!valid_revision && !self.browser_return_ready)
+            || self.private_shown()
+            || !self.rostered(profile)
+            || target_space.is_none()
+        {
+            return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
+        }
+        let Some(space) = target_space else {
+            return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
+        };
+        if self.active_browser_page().is_some() && !self.browser_return_ready {
+            self.browser_after_return = Some(Box::new(Command::ActivateInProfile {
+                window,
+                expected_profile,
+                expected_revision: expected_revision.to_owned(),
+                profile,
+                id,
+            }));
+            return self.operation_show_browser_page(None);
+        }
+        if expected_profile == profile {
+            if self
+                .windows
+                .focused()
+                .is_some_and(|focused| focused.space == space)
+            {
+                return self.operation_activate(id);
+            }
+            let (effects, blank) = self.show_space_at(space, id);
+            let native = self.commit(effects);
+            if let Some(blank) = blank {
+                self.close_in_any_space(blank);
+            }
+            return mutation_result(native);
+        }
+        self.operation_switch_profile_to(profile, Some((space, id)))
+    }
+
+    fn operation_switch_profile_to(
+        &mut self,
+        profile: ProfileId,
+        target: Option<(SpaceId, ItemId)>,
+    ) -> OperationDisposition {
         if !self.rostered(profile) {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         }
@@ -294,7 +376,10 @@ impl Shell {
                 mutation_result(self.commit(effects))
             };
         }
-        let Some(space) = self.remembered_space(profile) else {
+        let Some(space) = target
+            .map(|(space, _)| space)
+            .or_else(|| self.remembered_space(profile))
+        else {
             return operation_result(OperationOutcome::Rejected, OperationReason::InvalidScope);
         };
         if self.work_pane.is_some() {
@@ -302,14 +387,13 @@ impl Shell {
         }
         if let Some(active) = active {
             self.roster.left_at.insert(leaving, active);
+            self.items.set_lifecycle(active, Lifecycle::Inactive);
+            if let Some(now) = unix_millis() {
+                self.items.set_last_active(active, now);
+            }
         }
         self.remember_space_left();
         self.engine.cancel_automatic_pip();
-        for id in self.items.view_ids() {
-            if self.profile_of_item(id) == Some(leaving) {
-                effects.extend(self.items.hibernate(id));
-            }
-        }
         if let Some(window) = self.windows.focused_mut() {
             window.profile = profile;
             window.space = space;
@@ -319,13 +403,14 @@ impl Shell {
         if !self.start_blocker_profile(profile) {
             crate::diagnostic!("profiles: content policy compilation was not admitted");
         }
-        let returning = self
-            .roster
-            .left_at
-            .get(&profile)
-            .copied()
-            .filter(|id| self.item_in_scope(*id, profile, space))
-            .or_else(|| self.today_tabs(space).first().copied());
+        let returning = target.map(|(_, id)| id).or_else(|| {
+            self.roster
+                .left_at
+                .get(&profile)
+                .copied()
+                .filter(|id| self.item_in_scope(*id, profile, space))
+                .or_else(|| self.today_tabs(space).first().copied())
+        });
         match returning {
             Some(id) => effects.extend(self.focus_tab(id)),
             None => effects.extend(self.open_tab()),

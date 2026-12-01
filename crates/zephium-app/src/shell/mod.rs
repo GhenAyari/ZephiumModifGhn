@@ -144,14 +144,15 @@ use zephium_core::{commands, navigation};
 use zephium_ipc::{
     BlockerFailure, BlockerPhase, BlockerPreferenceState, BlockerProtection, BlockerRuleCoverage,
     BlockerRuntimeDiagnostics, BlockerSourceFailure, BlockerSourceIdentities, BlockerSourcePhase,
-    BlockerSourceProvenance, BlockerStatusView, DividerView, ExtensionActionFailedView,
-    ExtensionActionFailure, ExtensionActionRuntimeView, ExtensionActionShortcutView,
-    ExtensionActionsView, ItemsState, LayoutState, OperationDisposition, OperationOutcome,
-    OperationReason, PagePermissionKindView, PagePermissionPromptEntryView,
-    PagePermissionPromptView, ProfileKindView, ProfileView, Projection, RuntimeSecurityAdvisory,
-    RuntimeSecurityAdvisoryKind, RuntimeSecurityUpdateTarget, RuntimeStatus, SearchAction,
-    SearchResult, SearchResults, SidebarNodeKindView, SidebarNodeView, SidebarSectionView,
-    SpaceView, SplitGroupView, TabView,
+    BlockerSourceProvenance, BlockerStatusView, CrossProfileSidebarNodeKindView,
+    CrossProfileSidebarNodeView, CrossProfileSidebarProfileView, CrossProfileSidebarSpaceView,
+    CrossProfileSidebarView, DividerView, ExtensionActionFailedView, ExtensionActionFailure,
+    ExtensionActionRuntimeView, ExtensionActionShortcutView, ExtensionActionsView, ItemsState,
+    LayoutState, OperationDisposition, OperationOutcome, OperationReason, PagePermissionKindView,
+    PagePermissionPromptEntryView, PagePermissionPromptView, ProfileKindView, ProfileView,
+    Projection, RuntimeSecurityAdvisory, RuntimeSecurityAdvisoryKind, RuntimeSecurityUpdateTarget,
+    RuntimeStatus, SearchAction, SearchResult, SearchResults, SidebarNodeKindView, SidebarNodeView,
+    SidebarSectionView, SpaceView, SplitGroupView, TabView,
 };
 
 // More simultaneous native renderers are neither usable in the current tiled
@@ -166,6 +167,7 @@ fn browsing_activity(cmd: &Command) -> bool {
     match cmd {
         Command::Open
         | Command::Activate(_)
+        | Command::ActivateInProfile { .. }
         | Command::Close(_)
         | Command::Navigate { .. }
         | Command::Reload(_)
@@ -918,6 +920,21 @@ impl Shell {
             Command::Activate(id) => {
                 let _ = self.operation_activate(id);
             }
+            Command::ActivateInProfile {
+                window,
+                expected_profile,
+                expected_revision,
+                profile,
+                id,
+            } => {
+                let _ = self.operation_activate_in_profile(
+                    window,
+                    expected_profile,
+                    &expected_revision,
+                    profile,
+                    id,
+                );
+            }
             Command::SetTabEssential {
                 id,
                 essential,
@@ -1040,6 +1057,9 @@ impl Shell {
             }
             Command::SetTabMuted { id, muted } => {
                 let _ = self.operation_set_tab_muted(id, muted);
+            }
+            Command::SetTabKeepAlive { id, enabled } => {
+                let _ = self.operation_set_tab_keep_alive(id, enabled);
             }
             Command::MediaPlayer { id, action } => {
                 let _ = self.operation_media_player(id, action);

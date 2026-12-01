@@ -7,6 +7,24 @@ import { emitNativeEvent } from "$shared/testing/native-events";
 import { events } from "$shared/ipc/native-events";
 import TabRow from "../components/TabRow.svelte";
 
+test("shows Keep Alive only for a protected tab", async () => {
+  const { screen } = renderRow(true);
+  expect((await screen).container.querySelector("[aria-label='Keep Alive']")).toBeNull();
+  const protectedTab = await render(TabRow, {
+    tab: tabFixture({ keep_alive: true }),
+    active: false,
+    splitCandidate: false,
+    onSelect: vi.fn(),
+    onClose: vi.fn(),
+    onContextMenu: vi.fn(),
+    onPointerDown: vi.fn(),
+    onPointerMove: vi.fn(),
+    onPointerUp: vi.fn(),
+    onPointerCancel: vi.fn(),
+  });
+  expect(protectedTab.container.querySelector("[aria-label='Keep Alive']")).not.toBeNull();
+});
+
 test("presentation sentinels expose the exact title and revision synchronously", async () => {
   const tab = tabFixture({ title: "  <img onerror=unsafe()> & title  " });
   const screen = await render(TabRow, {

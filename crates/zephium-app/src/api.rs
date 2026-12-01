@@ -438,6 +438,15 @@ pub enum Command {
     Bootstrap,
     Open,
     Activate(ItemId),
+    /// Chrome-only selection of a tab in another regular profile. The
+    /// projection revision binds the intent to the window state it displayed.
+    ActivateInProfile {
+        window: WindowId,
+        expected_profile: ProfileId,
+        expected_revision: String,
+        profile: ProfileId,
+        id: ItemId,
+    },
     Close(ItemId),
     SetTabEssential {
         id: ItemId,
@@ -538,6 +547,10 @@ pub enum Command {
     SetTabMuted {
         id: ItemId,
         muted: bool,
+    },
+    SetTabKeepAlive {
+        id: ItemId,
+        enabled: bool,
     },
     /// Acts on the media of the tab the sidebar's player shows.
     MediaPlayer {

@@ -354,6 +354,7 @@ fn controlled_shell() -> (
     let compiler = Arc::new(ControlledCompiler::default());
     let store = opted_out_store();
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

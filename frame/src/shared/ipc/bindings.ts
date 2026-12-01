@@ -254,6 +254,12 @@ export const commands = {
 	tabsBootstrap: () => __TAURI_INVOKE<void>("tabs_bootstrap"),
 	tabsOpen: () => __TAURI_INVOKE<OperationAdmission>("tabs_open"),
 	tabsActivate: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_activate", { id }),
+	/**
+	 *  An explicit tab selection from trusted chrome. A matching profile ID alone
+	 *  grants no access: the actor checks window, projection generation and the
+	 *  tab's authoritative Space ownership before changing the focused scope.
+	 */
+	tabsActivateInProfile: (windowId: string, expectedProfileId: string, expectedRevision: string, profileId: string, id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_activate_in_profile", { windowId, expectedProfileId, expectedRevision, profileId, id }),
 	tabsClose: (id: string) => __TAURI_INVOKE<OperationAdmission>("tabs_close", { id }),
 	tabsSetEssential: (id: string, essential: boolean, before: string | null) => __TAURI_INVOKE<OperationAdmission>("tabs_set_essential", { id, essential, before }),
 	/**
@@ -733,7 +739,7 @@ export const events = {
 	faviconsChanged: makeEvent<FaviconsChanged>("favicons-changed"),
 	findChanged: makeEvent<FindChanged>("find-changed"),
 	focusChanged: makeEvent<FocusChanged>("focus-changed"),
-	itemsChanged: makeEvent<ItemsChanged>("items-changed"),
+	itemsChanged: makeEvent<ItemsChanged_Deserialize>("items-changed"),
 	layoutChanged: makeEvent<LayoutChanged>("layout-changed"),
 	mediaPlayerChanged: makeEvent<MediaPlayerChanged>("media-player-changed"),
 	miniChanged: makeEvent<MiniChanged>("mini-changed"),
@@ -1319,6 +1325,37 @@ export type ClosedTabView = {
 	icon: IconRef | null,
 };
 
+export type CrossProfileSidebarNodeKindView = { type: "folder"; name: string } | { type: "tab"; title: string; profile_id: string; space_id: string; keep_alive: boolean };
+
+export type CrossProfileSidebarNodeView = {
+	id: string,
+	parent_id: string | null,
+	section: SidebarSectionView,
+	kind: CrossProfileSidebarNodeKindView,
+};
+
+export type CrossProfileSidebarProfileView = {
+	id: string,
+	name: string,
+	spaces: CrossProfileSidebarSpaceView[],
+};
+
+export type CrossProfileSidebarSpaceView = {
+	id: string,
+	name: string,
+	/**  Pre-order folder and tab records, partitioned by section. */
+	nodes: CrossProfileSidebarNodeView[],
+};
+
+/**
+ *  Sidebar-only metadata. Foreign-profile pages never contribute their URL,
+ *  permissions, native availability, or privileged tab actions here.
+ */
+export type CrossProfileSidebarView = {
+	window_id: string,
+	profiles: CrossProfileSidebarProfileView[],
+};
+
 export type DefaultBrowserStatus = {
 	is_default: boolean,
 	/**
@@ -1754,10 +1791,42 @@ export type ImportStateView = "queued" | "running" | "done" | "partial" | "faile
 
 export type ItemId = string;
 
-export type ItemsChanged = ItemsState;
+export type ItemsChanged = ItemsChanged_Serialize | ItemsChanged_Deserialize;
 
-export type ItemsState = {
+export type ItemsChanged_Deserialize = ItemsState_Deserialize;
+
+export type ItemsChanged_Serialize = ItemsState_Serialize;
+
+export type ItemsState = ItemsState_Serialize | ItemsState_Deserialize;
+
+export type ItemsState_Deserialize = {
 	projection_revision: string,
+	/**
+	 *  Absent in older snapshots and private scope. Regular tab metadata is
+	 *  display-only; activation still validates the exact current revision.
+	 */
+	cross_profile?: CrossProfileSidebarView | null,
+	/**
+	 *  `None` is reserved for the frame's cold pre-bootstrap state. Native
+	 *  snapshots are emitted only with an exact focused profile and space.
+	 */
+	profile: ProfileView | null,
+	spaces: SpaceView[],
+	active_space_id: string | null,
+	nodes: SidebarNodeView[],
+	/**  Every tab referenced by `nodes`, in the same pre-order traversal. */
+	tabs: TabView[],
+	active: string | null,
+	split_group: SplitGroupView | null,
+};
+
+export type ItemsState_Serialize = {
+	projection_revision: string,
+	/**
+	 *  Absent in older snapshots and private scope. Regular tab metadata is
+	 *  display-only; activation still validates the exact current revision.
+	 */
+	cross_profile?: CrossProfileSidebarView | null,
 	/**
 	 *  `None` is reserved for the frame's cold pre-bootstrap state. Native
 	 *  snapshots are emitted only with an exact focused profile and space.
@@ -3372,6 +3441,8 @@ export type TabFailureReason = "offline" | "host_not_found" | "unreachable" | "t
  *  it. Only availability: the shell checks every action again.
  */
 export type TabMenuContext = {
+	keep_alive?: boolean,
+	keep_alive_available?: boolean,
 	/**  A web page is loaded, so it can be copied, duplicated or bookmarked. */
 	page: boolean,
 	can_split: boolean,
@@ -3418,6 +3489,8 @@ export type TabSwitcherState = {
 
 export type TabView = {
 	id: string,
+	keep_alive?: boolean,
+	keep_alive_available?: boolean,
 	/**
 	 *  Process-local monotonically increasing projection revision, encoded as
 	 *  fixed-width hexadecimal so JavaScript can compare it without losing

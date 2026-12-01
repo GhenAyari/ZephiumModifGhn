@@ -106,6 +106,9 @@
       notched={!!tab.audio}
     />
     <span data-zephium-tab-label class="tab-label">{tab.title}</span>
+    {#if tab.keep_alive}
+      <span class="keep-alive-indicator" title="Keep Alive" aria-label="Keep Alive">●</span>
+    {/if}
   </button>
   {#if tab.audio}
     <AudioControl
@@ -236,6 +239,12 @@
 
   .tab-label:dir(rtl) {
     mask-image: var(--mask-fade-end-rtl);
+  }
+
+  .keep-alive-indicator {
+    flex: none;
+    color: var(--color-accent);
+    font-size: 8px;
   }
 
   /* While the close control shows, the title dissolves before it rather than

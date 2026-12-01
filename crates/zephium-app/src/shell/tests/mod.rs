@@ -2374,6 +2374,7 @@ fn setup_with(store: Arc<FakeStore>) -> (Shell, Arc<FakeEngine>, Screen) {
         .suspends_hidden
         .store(SUSPENDS_HIDDEN.get(), std::sync::atomic::Ordering::Release);
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),
@@ -2440,6 +2441,7 @@ type IconLog = Arc<Mutex<Vec<zephium_ipc::FaviconsView>>>;
 fn setup_with_icon_log(store: Arc<FakeStore>) -> (Shell, Arc<FakeEngine>, Screen, IconLog) {
     let engine = Arc::new(FakeEngine::default());
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),
@@ -2476,6 +2478,7 @@ fn setup_with_async_chrome() -> (Shell, Arc<FakeEngine>, Arc<AsyncChrome>, Scree
     let engine = Arc::new(FakeEngine::default());
     let chrome = Arc::new(AsyncChrome::default());
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),
@@ -2513,6 +2516,7 @@ pub(super) fn setup_with_operation_log_and_failure(
 ) -> (Shell, Arc<FakeEngine>, Screen, OperationLog) {
     let engine = Arc::new(FakeEngine::default());
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

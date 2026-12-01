@@ -871,6 +871,7 @@ type RaiseLog = Arc<Mutex<usize>>;
 fn setup_with_raises() -> (Shell, Arc<FakeEngine>, Screen, RaiseLog) {
     let engine = Arc::new(FakeEngine::default());
     let screen: Screen = Arc::new(Mutex::new(ItemsState {
+        cross_profile: None,
         projection_revision: String::new(),
         profile: None,
         spaces: Vec::new(),

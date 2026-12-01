@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use super::view_lifecycle::KEEP_ALIVE_LIMIT;
 use super::*;
 
 #[derive(Default)]
@@ -10,6 +11,14 @@ struct SidebarProjection {
     tabs: Vec<TabView>,
     visited_ids: HashSet<ItemId>,
     tab_ids: HashSet<ItemId>,
+}
+
+#[derive(Clone, Copy)]
+struct CrossProfileNodeScope {
+    placement: Placement,
+    section: SidebarSectionView,
+    profile: ProfileId,
+    space: SpaceId,
 }
 
 impl Shell {
@@ -211,6 +220,7 @@ impl Shell {
         };
         let same = last.as_ref().is_some_and(|offered| {
             offered.profile == snapshot.profile
+                && offered.cross_profile == snapshot.cross_profile
                 && offered.spaces == snapshot.spaces
                 && offered.active_space_id == snapshot.active_space_id
                 && offered.nodes == snapshot.nodes
@@ -332,6 +342,12 @@ impl Shell {
         }
         Some(ItemsState {
             projection_revision: format!("{:032x}", self.next_projection_revision()),
+            cross_profile: (profile.kind != ProfileKind::Incognito
+                && self
+                    .windows
+                    .focused()
+                    .is_some_and(|window| window.kind == WindowKind::Main))
+            .then(|| self.cross_profile_sidebar()),
             profile: Some(profile_view),
             spaces,
             active_space_id: Some(active_space.id.to_string()),
@@ -342,6 +358,121 @@ impl Shell {
                 .map(|id| id.to_string()),
             split_group,
         })
+    }
+
+    fn cross_profile_sidebar(&self) -> CrossProfileSidebarView {
+        let mut visited = HashSet::new();
+        let mut groups = Vec::new();
+        for profile in self.profiles.iter().filter(|profile| {
+            profile.kind != ProfileKind::Incognito && !self.profile_deletion_quarantines(profile.id)
+        }) {
+            let mut projected_spaces = Vec::new();
+            for space in self
+                .spaces
+                .iter()
+                .filter(|space| space.profile == profile.id)
+            {
+                let mut nodes = Vec::new();
+                for (placement, section) in [
+                    (
+                        Placement::Favorites { space: space.id },
+                        SidebarSectionView::Favorites,
+                    ),
+                    (
+                        Placement::Space {
+                            space: space.id,
+                            section: SpaceSection::Pinned,
+                        },
+                        SidebarSectionView::Pinned,
+                    ),
+                    (
+                        Placement::Space {
+                            space: space.id,
+                            section: SpaceSection::Today,
+                        },
+                        SidebarSectionView::Today,
+                    ),
+                ] {
+                    for id in self.items.roots(placement) {
+                        self.cross_profile_node(
+                            *id,
+                            None,
+                            CrossProfileNodeScope {
+                                placement,
+                                section,
+                                profile: profile.id,
+                                space: space.id,
+                            },
+                            &mut visited,
+                            &mut nodes,
+                        );
+                    }
+                }
+                if !nodes.is_empty() {
+                    projected_spaces.push(CrossProfileSidebarSpaceView {
+                        id: space.id.to_string(),
+                        name: space.name.clone(),
+                        nodes,
+                    });
+                }
+            }
+            if !projected_spaces.is_empty() {
+                groups.push(CrossProfileSidebarProfileView {
+                    id: profile.id.to_string(),
+                    name: profile.name.clone(),
+                    spaces: projected_spaces,
+                });
+            }
+        }
+        CrossProfileSidebarView {
+            window_id: self
+                .windows
+                .focused()
+                .map_or_else(String::new, |window| window.id.to_string()),
+            profiles: groups,
+        }
+    }
+
+    fn cross_profile_node(
+        &self,
+        id: ItemId,
+        parent: Option<ItemId>,
+        scope: CrossProfileNodeScope,
+        visited: &mut HashSet<ItemId>,
+        out: &mut Vec<CrossProfileSidebarNodeView>,
+    ) {
+        if visited.len() >= zephium_core::session::MAX_SESSION_ITEMS || !visited.insert(id) {
+            return;
+        }
+        let Some(item) = self
+            .items
+            .get(id)
+            .filter(|item| item.parent == parent && item.placement == scope.placement)
+        else {
+            return;
+        };
+        let kind = match &item.kind {
+            ItemKind::Folder { name } => {
+                CrossProfileSidebarNodeKindView::Folder { name: name.clone() }
+            }
+            ItemKind::Tab(tab) => CrossProfileSidebarNodeKindView::Tab {
+                title: tab.title.clone(),
+                profile_id: scope.profile.to_string(),
+                space_id: scope.space.to_string(),
+                keep_alive: self.residency.keep_alive.contains(&id),
+            },
+        };
+        out.push(CrossProfileSidebarNodeView {
+            id: id.to_string(),
+            parent_id: parent.map(|parent| parent.to_string()),
+            section: scope.section,
+            kind,
+        });
+        if matches!(item.kind, ItemKind::Folder { .. }) {
+            for child in self.items.children(id) {
+                self.cross_profile_node(*child, Some(id), scope, visited, out);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)] // Bounded recursive projection retains its exact scope.
@@ -412,12 +543,21 @@ impl Shell {
         {
             self.project_blocker_status();
         }
-        let profile = self.profile_of_item(id);
-        if let Some(tab) = self.items.tab(id) {
-            let projection = self.generic_tab_view(id, tab, profile);
-            self.record_tab_projection_revision(id, &projection.projection_revision);
-            self.publish_icons();
-            (self.emit)(Projection::Tab(projection));
+        let in_focused_space = self
+            .windows
+            .focused()
+            .is_some_and(|window| self.item_in_scope(id, window.profile, window.space));
+        if in_focused_space {
+            if let Some(tab) = self.items.tab(id) {
+                let projection = self.generic_tab_view(id, tab, self.profile_of_item(id));
+                self.record_tab_projection_revision(id, &projection.projection_revision);
+                self.publish_icons();
+                (self.emit)(Projection::Tab(projection));
+            }
+        } else {
+            // Foreign tab changes refresh only bounded sidebar metadata. The
+            // focused chrome has no reason to receive its URL or page state.
+            self.project_items();
         }
         self.project_media_player();
     }
@@ -508,6 +648,9 @@ impl Shell {
         icon: Option<zephium_ipc::IconRef>,
     ) -> TabView {
         let mut view = tab_view(id, tab, icon, self.next_projection_revision());
+        view.keep_alive = self.residency.keep_alive.contains(&id);
+        view.keep_alive_available =
+            view.keep_alive || self.residency.keep_alive.len() < KEEP_ALIVE_LIMIT;
         view.zoom = self.zoom_view(id, tab);
         view.audio = (tab.audio.muted || tab.audio.shown()).then(|| zephium_ipc::TabAudioView {
             muted: tab.audio.muted,
@@ -732,6 +875,8 @@ fn tab_view(
 ) -> TabView {
     TabView {
         id: id.to_string(),
+        keep_alive: false,
+        keep_alive_available: false,
         projection_revision: format!("{revision:032x}"),
         title: failed_pane_title(tab).unwrap_or_else(|| tab.title.clone()),
         url: tab.url.as_ref().map(ToString::to_string),
