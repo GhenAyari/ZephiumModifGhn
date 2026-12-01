@@ -40,6 +40,39 @@ fn keep_alive_prevents_normal_sleep_and_discard_until_disabled() {
 }
 
 #[test]
+fn enabling_keep_alive_cancels_a_pending_discard_probe() {
+    let (mut shell, engine, screen) = setup();
+    shell.residency.warm_view_limit = 1;
+    shell.residency.live_view_pressure_limit = 1;
+    shell.handle(Command::Bootstrap);
+    let retained = active_id(&screen);
+    navigate_and_commit(&mut shell, retained, "retained.example");
+    shell.handle(Command::Open);
+    let current = active_id(&screen);
+    navigate_and_commit(&mut shell, current, "current.example");
+    let (candidate, probe) = first_probing_discard(&shell);
+    assert_eq!(candidate, retained);
+
+    assert_eq!(
+        shell
+            .handle_operation(Command::SetTabKeepAlive {
+                id: retained,
+                enabled: true,
+            })
+            .outcome,
+        OperationOutcome::Applied
+    );
+    assert!(!shell.residency.discard_probes.contains_key(&retained));
+    shell.handle(Command::Engine(EngineEvent::DiscardSafety {
+        id: retained,
+        probe,
+        can_discard: true,
+    }));
+    assert!(shell.items.tab(retained).unwrap().has_view());
+    assert!(!engine.calls().contains(&format!("close {retained}")));
+}
+
+#[test]
 fn final_discard_veto_preserves_view_and_replays_latest_foreground_navigation() {
     let (mut shell, engine, screen) = setup();
     shell.residency.warm_view_limit = 1;

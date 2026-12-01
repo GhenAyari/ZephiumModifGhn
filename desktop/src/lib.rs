@@ -6828,6 +6828,8 @@ struct TabMenuContext {
     keep_alive: bool,
     #[serde(default)]
     keep_alive_available: bool,
+    #[serde(default)]
+    keep_alive_eligible: bool,
     /// A web page is loaded, so it can be copied, duplicated or bookmarked.
     page: bool,
     can_split: bool,
@@ -7063,9 +7065,11 @@ fn build_tab_menu(
         &clear_site_data,
         &first,
         &keep,
-        &keep_alive,
-        &split,
     ];
+    if context.keep_alive_eligible {
+        items.push(&keep_alive);
+    }
+    items.push(&split);
     if let Some(move_to) = &move_to {
         items.push(move_to);
     }

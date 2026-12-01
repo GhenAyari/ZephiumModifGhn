@@ -192,11 +192,42 @@ describe("Svelte tab state lifecycle", () => {
       "b",
       10,
       20,
-      expect.objectContaining({ keep_alive: true, keep_alive_available: true }),
+      expect.objectContaining({
+        keep_alive: true,
+        keep_alive_available: true,
+        keep_alive_eligible: true,
+      }),
     );
 
     expect(state.takeMenuTargetUrl()).toBe("https://b.example/");
     expect(state.takeMenuTargetUrl()).toBeNull();
+    state.dispose();
+  });
+
+  it("does not offer Keep Alive for a private tab", async () => {
+    const state = await import("../tabs.svelte");
+    await state.init();
+    harness.listeners.items?.({
+      payload: {
+        projection_revision: revision(2),
+        profile: { id: "private", name: "Private", kind: "incognito" },
+        spaces: [spaceFixture("private-space", "Private")],
+        active_space_id: "private-space",
+        nodes: [],
+        tabs: [tab("private-tab", 2)],
+        active: "private-tab",
+        split_group: null,
+      },
+    });
+    const { commands } = await import("$shared/ipc/bindings");
+    vi.mocked(commands.tabMenuPopup).mockClear();
+    state.openTabMenu("private-tab", 10, 20);
+    expect(commands.tabMenuPopup).toHaveBeenCalledWith(
+      "private-tab",
+      10,
+      20,
+      expect.objectContaining({ keep_alive_eligible: false }),
+    );
     state.dispose();
   });
 

@@ -210,6 +210,14 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
     }
     shell.handle_operation(Command::Open);
     let extra = active_id(&screen);
+    assert!(
+        !last(&screen)
+            .tabs
+            .iter()
+            .find(|tab| tab.id == extra.to_string())
+            .unwrap()
+            .keep_alive_available
+    );
     let refused = shell.handle_operation(Command::SetTabKeepAlive {
         id: extra,
         enabled: true,
@@ -233,6 +241,14 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
     );
     assert!(!shell.residency.keep_alive.contains(&kept[0]));
     shell.handle_operation(Command::Activate(extra));
+    assert!(
+        last(&screen)
+            .tabs
+            .iter()
+            .find(|tab| tab.id == extra.to_string())
+            .unwrap()
+            .keep_alive_available
+    );
     assert_eq!(
         shell
             .handle_operation(Command::SetTabKeepAlive {
@@ -261,6 +277,14 @@ fn keep_alive_refuses_foreign_and_private_tabs() {
     );
     shell.handle(Command::Run("window.newPrivate".into()));
     let private = active_id(&screen);
+    assert!(
+        !last(&screen)
+            .tabs
+            .iter()
+            .find(|tab| tab.id == private.to_string())
+            .unwrap()
+            .keep_alive_available
+    );
     assert_eq!(
         shell
             .handle_operation(Command::SetTabKeepAlive {

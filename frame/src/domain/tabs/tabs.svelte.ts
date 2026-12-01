@@ -254,6 +254,8 @@ function tabMenuContext(id: string, mediaOnly = false): TabMenuContext {
     media_only: mediaOnly,
     keep_alive: tab?.keep_alive ?? false,
     keep_alive_available: tab?.keep_alive_available ?? false,
+    keep_alive_eligible:
+      !!tab && state.profile?.kind !== "incognito" && (tab.content ?? "web") === "web",
   };
 }
 

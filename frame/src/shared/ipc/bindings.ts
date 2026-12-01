@@ -3443,6 +3443,7 @@ export type TabFailureReason = "offline" | "host_not_found" | "unreachable" | "t
 export type TabMenuContext = {
 	keep_alive?: boolean,
 	keep_alive_available?: boolean,
+	keep_alive_eligible?: boolean,
 	/**  A web page is loaded, so it can be copied, duplicated or bookmarked. */
 	page: boolean,
 	can_split: boolean,
