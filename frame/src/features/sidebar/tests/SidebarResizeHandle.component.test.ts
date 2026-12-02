@@ -41,7 +41,7 @@ test("leaving for a tool switches the native guide off at the newest revision", 
   sidebar.setPanelExtent(0);
 });
 
-test("the DOM resize guide hides below the threshold without replacing the expanded width", async () => {
+test("the DOM resize guide previews and commits the compact rail below the threshold", async () => {
   native.resize.mockResolvedValueOnce(false);
   const width = sidebar.expanded();
   const screen = await render(SidebarResizeHandle, { width });
@@ -60,7 +60,8 @@ test("the DOM resize guide hides below the threshold without replacing the expan
   handle.dispatchEvent(
     new PointerEvent("pointerup", { ...pointer, clientX: sidebar.SNAP_THRESHOLD - 1 }),
   );
-  expect(sidebar.sidebarMode()).toBe("hidden");
+  expect(sidebar.sidebarMode()).toBe("compact");
+  expect(sidebar.isHidden()).toBe(false);
   expect(sidebar.expanded()).toBe(width);
   expect(native.guide.mock.calls.at(-1)).toEqual([null]);
 });

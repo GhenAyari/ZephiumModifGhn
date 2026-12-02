@@ -43,6 +43,7 @@ const groups: CrossProfileSidebarProfileView[] = ["a", "b", "c"].map((suffix) =>
             profile_id: `profile-${suffix}`,
             space_id: `space-${suffix}`,
             keep_alive: suffix === "b",
+            icon: null,
           },
         },
       ],

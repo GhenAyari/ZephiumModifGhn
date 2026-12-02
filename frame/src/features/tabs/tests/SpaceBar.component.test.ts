@@ -125,6 +125,7 @@ test("all profiles shows foreign tabs while retaining the hidden active presenta
               profile_id: id,
               space_id: id === "p" ? "home" : `space-${id}`,
               keep_alive: false,
+              icon: null,
             },
           },
         ],

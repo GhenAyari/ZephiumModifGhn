@@ -83,9 +83,9 @@ describe("temporary full browser column", () => {
 });
 
 describe("resolveDragWidth", () => {
-  it("puts the column away below the threshold", () => {
+  it("lands in the visible icon rail below the threshold", () => {
     for (const value of [0, 1, COMPACT_WIDTH, SNAP_THRESHOLD - 1]) {
-      expect(resolveDragWidth(value).mode).toBe("hidden");
+      expect(resolveDragWidth(value).mode).toBe("compact");
     }
   });
 
@@ -106,9 +106,9 @@ describe("resolveDragWidth", () => {
     }
   });
 
-  it("treats a non-finite width as put away rather than propagating it", () => {
+  it("treats a non-finite width as the compact rail rather than propagating it", () => {
     for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(resolveDragWidth(value).mode).toBe("hidden");
+      expect(resolveDragWidth(value).mode).toBe("compact");
     }
   });
 });
@@ -118,12 +118,12 @@ describe("which width changes the page travels with", () => {
 
   const hidden = () => native.hidden.mock.calls.at(-1)?.[0];
 
-  it("slides for a deliberate change of shape and follows a drag directly", () => {
-    const width = expanded();
+  it("slides between expanded and compact and follows a drag directly", () => {
+    expanded();
     toggleMode();
-    // Hidden, the column keeps its width for when it comes over the page.
-    expect(last()).toEqual([width, true]);
-    expect(hidden()).toBe(true);
+    expect(last()).toEqual([COMPACT_WIDTH, true]);
+    expect(sidebarMode()).toBe("compact");
+    expect(hidden()).toBe(false);
     toggleMode();
     expect(last()[1]).toBe(true);
     expect(hidden()).toBe(false);
@@ -135,30 +135,28 @@ describe("which width changes the page travels with", () => {
 
     // Crossing the snap point is a change of shape, however it was reached.
     applyDragWidth(SNAP_THRESHOLD - 1);
-    expect(last()).toEqual([310, true]);
-    expect(hidden()).toBe(true);
+    expect(last()).toEqual([COMPACT_WIDTH, true]);
+    expect(sidebarMode()).toBe("compact");
+    expect(hidden()).toBe(false);
     applyDragWidth(SNAP_THRESHOLD + 40);
-    expect(last()).toEqual([MIN_EXPANDED_WIDTH, false]);
-    expect(hidden()).toBe(true);
-    toggleMode();
+    expect(last()).toEqual([MIN_EXPANDED_WIDTH, true]);
     expect(hidden()).toBe(false);
   });
 
   it("keeps a hidden column out while a rail destination holds it", () => {
-    toggleMode();
+    setMode("hidden");
     expect(hidden()).toBe(true);
     holdShown(true);
     expect(hidden()).toBe(false);
     holdShown(false);
     expect(hidden()).toBe(true);
-    toggleMode();
+    setMode("default");
   });
 
-  it("reads a rail chosen before hiding existed as hidden", () => {
-    // The store reports the last toggle's save first, as it would.
+  it("adopts the persisted compact shape directly", () => {
     adoptMode("default");
     adoptMode("compact");
-    expect(sidebarMode()).toBe("hidden");
+    expect(sidebarMode()).toBe("compact");
     adoptMode("default");
   });
 
@@ -221,7 +219,7 @@ describe("which width changes the page travels with", () => {
     cancelSidebarResize();
     finishSidebarResize(300);
     expect(native.width.mock.calls.length).toBe(before + 1);
-    expect(sidebarMode()).toBe("hidden");
+    expect(sidebarMode()).toBe("compact");
     expect(last()[1]).toBe(true);
     toggleMode();
   });
@@ -233,14 +231,14 @@ describe("the stored preference catching up with a toggle", () => {
     vi.useFakeTimers();
     native.width.mockClear();
     toggleMode();
-    expect(sidebarMode()).toBe("hidden");
+    expect(sidebarMode()).toBe("compact");
     expect(native.width.mock.calls.map((call) => call[1])).toEqual([true]);
 
     // The store still holds the old value, then reports the new one: neither
     // is a change of shape, so neither moves anything.
     adoptMode("default");
-    adoptMode("hidden");
-    expect(sidebarMode()).toBe("hidden");
+    adoptMode("compact");
+    expect(sidebarMode()).toBe("compact");
     expect(native.width.mock.calls).toHaveLength(1);
     vi.useRealTimers();
   });
@@ -251,7 +249,7 @@ describe("the stored preference catching up with a toggle", () => {
     toggleMode();
     const shape = sidebarMode();
     const sent = native.width.mock.calls.length;
-    adoptMode(shape === "hidden" ? "default" : "hidden");
+    adoptMode(shape === "compact" ? "default" : "compact");
     adoptMode(shape);
     expect(sidebarMode()).toBe(shape);
     expect(native.width.mock.calls).toHaveLength(sent);
@@ -263,7 +261,7 @@ describe("the stored preference catching up with a toggle", () => {
     toggleMode();
     const shape = sidebarMode();
     vi.advanceTimersByTime(2000);
-    const other = shape === "hidden" ? "default" : "hidden";
+    const other = shape === "compact" ? "default" : "compact";
     adoptMode(other);
     expect(sidebarMode()).toBe(other);
     expect((native.width.mock.calls.at(-1)?.slice(0, 2) as unknown as [number, boolean])[1]).toBe(

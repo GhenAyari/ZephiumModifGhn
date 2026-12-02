@@ -692,6 +692,9 @@ pub enum CrossProfileSidebarNodeKindView {
         profile_id: String,
         space_id: String,
         keep_alive: bool,
+        /// Origin-only opaque key for the fixed-raster favicon cache.
+        /// Cross-profile projection never carries a page URL.
+        icon: Option<IconRef>,
     },
 }
 

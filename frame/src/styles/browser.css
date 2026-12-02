@@ -360,6 +360,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
+  overflow-x: clip;
   padding: 0 8px;
 }
 /* Headed like a tool: its name, and the way out, in the lights' row. */
@@ -377,11 +378,18 @@
   padding-inline-start: calc(var(--traffic-light-inset) + 2px);
 }
 .settings-panel-header h2 {
+  min-width: 0;
   flex: 1;
+  overflow: hidden;
   margin: 0;
   font-size: 14px;
   font-weight: 550;
   letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-panel-header > button {
+  flex: none;
 }
 .settings-sidebar-search {
   display: flex;
@@ -414,6 +422,12 @@
 .settings-sidebar-navigation .settings-nav-item {
   font-size: 13px;
   padding-block: 8px;
+}
+.settings-sidebar-navigation .settings-nav-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .settings-shell > .settings-content {
   border-radius: inherit;

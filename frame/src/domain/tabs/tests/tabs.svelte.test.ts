@@ -411,6 +411,7 @@ function projectedSnapshot(value: number): ItemsState {
                   profile_id: `profile-${suffix}`,
                   space_id: `space-${suffix}`,
                   keep_alive: false,
+                  icon: null,
                 },
               },
             ],

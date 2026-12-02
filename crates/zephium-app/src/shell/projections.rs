@@ -460,6 +460,15 @@ impl Shell {
                 profile_id: scope.profile.to_string(),
                 space_id: scope.space.to_string(),
                 keep_alive: tab.keep_alive,
+                // The compact cross-profile rail needs only the cached
+                // origin favicon. Never project the tab's page path/URL.
+                icon: tab.url.as_ref().and_then(|url| {
+                    self.icon_ref_for(
+                        zephium_ipc::IconSurface::Chrome,
+                        scope.profile,
+                        &super::favicons::origin_of(url)?,
+                    )
+                }),
             },
         };
         out.push(CrossProfileSidebarNodeView {

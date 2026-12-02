@@ -7,10 +7,11 @@
   import { surface as browserPage } from "$domain/surface";
   import { tabs } from "$domain/tabs";
   import * as tools from "$session/tools.svelte";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import {
     COMPACT_WIDTH,
     effectiveWidth,
+    expandBriefly,
     fullColumnShown,
     holdShown,
     isCompact,
@@ -38,6 +39,25 @@
     dock: Snippet<[boolean]>;
   } = $props();
   let settings = $derived(browserPage.currentPage() === "settings");
+  let releaseSettingsColumn: (() => void) | null = null;
+  $effect(() => {
+    const open = settings;
+    untrack(() => {
+      if (open && releaseSettingsColumn === null) {
+        // Settings needs its own normal-width navigation. A full-column hold
+        // changes native bounds without changing the saved browser mode.
+        releaseSettingsColumn = expandBriefly({ fullColumn: true });
+      } else if (!open && releaseSettingsColumn !== null) {
+        const release = releaseSettingsColumn;
+        releaseSettingsColumn = null;
+        release();
+      }
+    });
+  });
+  onDestroy(() => {
+    releaseSettingsColumn?.();
+    releaseSettingsColumn = null;
+  });
   // Work gives the window to its canvas: the column is always the rail there,
   // and only there.
   let inWork = $derived(browserPage.currentPage() === "work");
@@ -66,14 +86,24 @@
   // Escape leaves a field typed in first, then the tool; whatever is open
   // inside the tool (a menu, a sheet) takes it before either.
   function escape(event: KeyboardEvent) {
-    if (
-      event.key !== "Escape" ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      fullColumnShown() ||
-      tool === null
-    )
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (settings) {
+      if (document.querySelector('dialog[open], [aria-modal="true"], .ui-menu[data-state="open"]'))
+        return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        (active.isContentEditable ||
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement)
+      )
+        return;
+      event.preventDefault();
+      void browserPage.close();
       return;
+    }
+    if (fullColumnShown() || tool === null) return;
     if (
       !aside ||
       aside.querySelector(

@@ -199,6 +199,11 @@
               />
               <span data-zephium-tab-label class="sr-only">{tab.title}</span>
             </button>
+            {#if tab.keep_alive}<span
+                class="rail-keep-alive"
+                title="Keep Alive"
+                aria-label="Keep Alive"
+              ></span>{/if}
             {#if tab.capture}<span class="rail-capture"
                 ><CaptureControl
                   badge
@@ -348,6 +353,18 @@
     position: absolute;
     inset-block-end: -3px;
     inset-inline-start: -3px;
+  }
+
+  .rail-keep-alive {
+    position: absolute;
+    inset-block-end: 2px;
+    inset-inline-start: 2px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    box-shadow: 0 0 0 1px var(--color-float);
+    pointer-events: none;
   }
 
   /* A small raised disc on the mark's corner: it waits a beat before it

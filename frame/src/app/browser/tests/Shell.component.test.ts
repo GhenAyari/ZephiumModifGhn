@@ -4,14 +4,18 @@ import { render } from "vitest-browser-svelte";
 import { page, userEvent } from "vitest/browser";
 import { flushSync } from "svelte";
 import type { SidebarNodeView } from "$shared/ipc/bindings";
+import { commands } from "$shared/ipc/bindings";
 import { emitNativeEvent } from "$shared/testing/native-events";
 import { tabFixture, revision, spaceFixture } from "$shared/testing/fixtures";
 import { tabs } from "$domain/tabs";
 import { surface } from "$domain/surface";
+import * as sidebar from "$session/sidebar-mode.svelte";
 import Shell from "../Shell.svelte";
 
 const native = vi.hoisted(() => ({
   activate: vi.fn(async (_id: string) => ({ accepted: true, operation_id: null })),
+  run: vi.fn(async (_id: string) => ({ accepted: true, operation_id: null })),
+  sidebarMode: "default",
 }));
 
 // The new tab is drawn here as on macOS; NewTabMaterial covers Windows' caption band.
@@ -22,18 +26,26 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
     pagePermissionCardHost: async () => {},
-    runCommand: async (id) => {
+    runCommand: native.run.mockImplementation(async (id) => {
       emitNativeEvent("uiCommand", id);
       return { accepted: true, operation_id: null };
-    },
+    }),
     tabsBootstrap: async () => {},
     tabsActivate: native.activate,
+    sidebarSetWidth: async () => {},
     sidebarSetHidden: async () => {},
+    settingGet: async (key) => (key === "sidebar.mode" ? native.sidebarMode : null),
+    settingSet: async (key, value) => {
+      if (key === "sidebar.mode") native.sidebarMode = value;
+      return { accepted: true, operation_id: null };
+    },
   });
 });
 afterEach(() => {
   surface.dispose();
   tabs.dispose();
+  sidebar.setMode("default");
+  native.sidebarMode = "default";
   vi.clearAllMocks();
 });
 
@@ -213,6 +225,121 @@ test("leaving Work or Settings gives back the column the window had", async () =
   expect(screen.container.querySelector(".settings-sidebar-navigation")).toBeNull();
 });
 
+test.each(["default", "compact", "hidden"] as const)(
+  "Settings temporarily uses the normal column and restores %s without changing its preference",
+  async (mode) => {
+    await page.viewport(380, 560);
+    await surface.init();
+    await tabs.init();
+    sidebar.setMode(mode);
+    const tab = tabFixture();
+    emitNativeEvent("itemsChanged", {
+      projection_revision: revision(46),
+      profile: { id: "profile", name: "Personal", kind: "default" },
+      spaces: [spaceFixture("space", "Home")],
+      active_space_id: "space",
+      nodes: [],
+      tabs: [tab],
+      active: tab.id,
+      split_group: null,
+    });
+    const screen = await render(Shell);
+    const column = screen.container.querySelector<HTMLElement>(".browser-sidebar")!;
+
+    emitNativeEvent("uiCommand", "browser.settings");
+    await expect.poll(() => column.style.width).toBe("240px");
+    expect(sidebar.fullColumnShown()).toBe(true);
+    expect(sidebar.sidebarMode()).toBe(mode);
+    const navigation = screen.container.querySelector<HTMLElement>(".settings-sidebar-navigation")!;
+    const back = screen.getByRole("button", { name: "Back to browsing" });
+    await expect.element(back).toBeVisible();
+    const navBounds = navigation.getBoundingClientRect();
+    const backBounds = back.element().getBoundingClientRect();
+    expect(backBounds.left).toBeGreaterThanOrEqual(navBounds.left);
+    expect(backBounds.right).toBeLessThanOrEqual(navBounds.right);
+    await page.viewport(320, 480);
+    await expect
+      .poll(() => {
+        const currentNav = navigation.getBoundingClientRect();
+        const currentBack = back.element().getBoundingClientRect();
+        return currentBack.left >= currentNav.left && currentBack.right <= currentNav.right;
+      })
+      .toBe(true);
+
+    await back.click();
+    await expect.poll(() => surface.currentPage()).toBeNull();
+    await expect.poll(sidebar.fullColumnShown).toBe(false);
+    expect(sidebar.sidebarMode()).toBe(mode);
+    expect(native.sidebarMode).toBe(mode);
+    expect(column.style.width).toBe(mode === "compact" ? "56px" : "240px");
+    await expect.poll(() => column.hasAttribute("data-hidden")).toBe(mode === "hidden");
+    if (mode === "compact") {
+      emitNativeEvent("uiCommand", "browser.settings");
+      await expect.poll(sidebar.fullColumnShown).toBe(true);
+      await screen.getByRole("button", { name: "Back to browsing" }).click();
+      await expect.poll(sidebar.fullColumnShown).toBe(false);
+      expect(sidebar.sidebarMode()).toBe("compact");
+    }
+  },
+);
+
+test("a durable sidebar preference chosen in Settings becomes the mode restored on exit", async () => {
+  await surface.init();
+  await tabs.init();
+  sidebar.setMode("compact");
+  emitNativeEvent("uiCommand", "browser.settings");
+  const screen = await render(Shell);
+  await expect.poll(sidebar.fullColumnShown).toBe(true);
+  expect(screen.container.querySelector<HTMLElement>(".browser-sidebar")?.style.width).toBe(
+    "240px",
+  );
+
+  await commands.settingSet("sidebar.mode", "default");
+  sidebar.adoptMode("default");
+  await expect.poll(sidebar.sidebarMode).toBe("default");
+  expect(screen.container.querySelector<HTMLElement>(".browser-sidebar")?.style.width).toBe(
+    "240px",
+  );
+  await screen.getByRole("button", { name: "Back to browsing" }).click();
+  await expect.poll(() => surface.currentPage()).toBeNull();
+  await expect.poll(sidebar.fullColumnShown).toBe(false);
+  expect(sidebar.sidebarMode()).toBe("default");
+  expect(native.sidebarMode).toBe("default");
+});
+
+test("Escape leaves Settings unless a modal or an editable control owns it", async () => {
+  await surface.init();
+  await tabs.init();
+  sidebar.setMode("compact");
+  emitNativeEvent("uiCommand", "browser.settings");
+  const screen = await render(Shell);
+  await expect.poll(() => sidebar.fullColumnShown()).toBe(true);
+  const search = screen.container.querySelector<HTMLInputElement>(
+    ".settings-sidebar-search input",
+  )!;
+  search.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(surface.currentPage()).toBe("settings");
+  search.blur();
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => surface.currentPage()).toBeNull();
+  await expect.poll(sidebar.fullColumnShown).toBe(false);
+  expect(sidebar.sidebarMode()).toBe("compact");
+  expect(screen.container.querySelector(".settings-sidebar-navigation")).toBeNull();
+});
+
+test("the Compact browser header exposes an Expanded recovery toggle", async () => {
+  await surface.init();
+  await tabs.init();
+  sidebar.setMode("compact");
+  const screen = await render(Shell);
+  const expand = screen.getByRole("button", { name: "Expanded" });
+  await expect.element(expand).toBeVisible();
+  await expand.click();
+  await expect.poll(sidebar.sidebarMode).toBe("default");
+  await expect.poll(() => screen.container.querySelector("aside")?.style.width).toBe("240px");
+});
+
 test("the new tab settings button opens General after another section was selected", async () => {
   await surface.init();
   await tabs.init();
@@ -230,7 +357,10 @@ test("the new tab settings button opens General after another section was select
     split_group: null,
   });
   const screen = await render(Shell);
-  await screen.getByRole("button", { name: "Customize New Tab" }).click();
+  await expect
+    .poll(() => screen.container.querySelector('[aria-label="Customize New Tab"]'))
+    .toBeTruthy();
+  screen.container.querySelector<HTMLButtonElement>('[aria-label="Customize New Tab"]')!.click();
   await expect.poll(() => surface.currentPage()).toBe("settings");
   await expect.element(screen.getByRole("heading", { name: "General", exact: true })).toBeVisible();
 });

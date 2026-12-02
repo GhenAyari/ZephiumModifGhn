@@ -30,6 +30,7 @@
   import { SidebarBody } from "$features/tabs";
   import { TabList } from "$features/tabs";
   import { TabRail } from "$features/tabs";
+  import { CrossProfileTabRail } from "$features/tabs";
   import { loadNavigationError, loadTabCapacityState } from "$features/tabs";
   import { selectionGlide } from "$features/tabs";
   import * as tabDrag from "$session/tab-drag.svelte";
@@ -42,6 +43,8 @@
 
   import { onDestroy, onMount, tick } from "svelte";
   import Button from "$shared/ui/Button";
+  import Icon from "$shared/ui/Icon";
+  import { GridViewIcon, SidebarLeftIcon } from "@hugeicons/core-free-icons";
   import { events } from "$shared/ipc/native-events";
   import { askSettings, handleNativeSection } from "$features/settings";
   import * as m from "$shared/i18n/messages";
@@ -244,6 +247,10 @@
   let toolPage = $derived(browserPage.toolPage());
   let besideRail = $derived(paneled || toolPage);
   let incognito = $derived(tabs.profile()?.kind === "incognito");
+  let compactProfileGroups = $derived(tabs.crossProfile()?.profiles ?? []);
+  let compactAllTabs = $derived(
+    !inWork && !incognito && compactProfileGroups.length > 1 && tabs.sidebarTabFilter() === "all",
+  );
   // The column's body settles in only when the environment changes, never on launch.
   let modeSwitched = $state(false);
   let shownMode: boolean | null = null;
@@ -477,14 +484,25 @@
            new list settles in where the old one was. -->
       {#key inWork}<div class="sidebar-mode-body" data-arriving={modeSwitched}>
           {#if compact}
-            <TabRail
-              entries={besideRail && !inWork ? railCurrent : railTabs}
-              closable={railClosable}
-              onSelect={selectTab}
-              switcher={besideRail && !inWork ? openSwitcher : undefined}
-              spaces={!inWork}
-              roomy={besideRail || inWork}
-            />
+            {#if !inWork && !incognito && compactProfileGroups.length > 1}<button
+                type="button"
+                class="compact-filter rail-item"
+                aria-label={compactAllTabs
+                  ? m.sidebar_filter_current()
+                  : m.sidebar_filter_all_tabs()}
+                aria-pressed={compactAllTabs}
+                title={compactAllTabs ? m.sidebar_filter_current() : m.sidebar_filter_all_tabs()}
+                onclick={() => tabs.setSidebarTabFilter(compactAllTabs ? "current" : "all")}
+                ><Icon icon={compactAllTabs ? SidebarLeftIcon : GridViewIcon} size={16} /></button
+              >{/if}
+            {#if compactAllTabs}<CrossProfileTabRail groups={compactProfileGroups} />{:else}<TabRail
+                entries={besideRail && !inWork ? railCurrent : railTabs}
+                closable={railClosable}
+                onSelect={selectTab}
+                switcher={besideRail && !inWork ? openSwitcher : undefined}
+                spaces={!inWork}
+                roomy={besideRail || inWork}
+              />{/if}
           {:else}
             <!--
             The switch sits above the address field because it governs the
@@ -557,7 +575,7 @@
           foot={inWork ? accountFoot : undefined}
         >
           {#snippet sites()}<EssentialsRail
-              entries={railEssentials}
+              entries={compactAllTabs ? [] : railEssentials}
               onSelect={selectTab}
             />{/snippet}
         </Dock>{:else if incognito}
@@ -794,6 +812,7 @@
     {/if}
   </div>
 </div>
+
 {#if ClearSiteData}<ClearSiteData />{/if}
 
 <style>
@@ -821,6 +840,32 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+  }
+
+  .compact-filter {
+    display: grid;
+    flex: none;
+    align-self: center;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    margin-block: 2px 4px;
+    border: 0;
+    border-radius: var(--radius-row);
+    background: transparent;
+    color: var(--color-muted);
+    cursor: default;
+  }
+
+  .compact-filter:hover,
+  .compact-filter[aria-pressed="true"] {
+    background: var(--row-hover);
+    color: var(--color-label-secondary);
+  }
+
+  .compact-filter:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
   }
 
   .sidebar-mode-body[data-arriving="true"] {

@@ -6,8 +6,12 @@ import { observe } from "$shared/lib/observe";
  *  shape a person picks is expanded or hidden. */
 export type SidebarMode = "default" | "compact" | "hidden";
 
-/** What the toggle puts the column into. */
-const PUT_AWAY: SidebarMode = "hidden";
+/** The header toggle switches between the two visible shapes. Hidden remains
+ *  an explicit choice in the sidebar menu and the edge auto-hide path. */
+const OTHER_VISIBLE_SHAPE: Record<"default" | "compact", "default" | "compact"> = {
+  default: "compact",
+  compact: "default",
+};
 
 /** The rail width. Native admits it as a real sidebar width, not a mode flag. */
 export const COMPACT_WIDTH = 56;
@@ -15,9 +19,9 @@ export const MIN_EXPANDED_WIDTH = 180;
 export const MAX_EXPANDED_WIDTH = 460;
 
 /**
- * Dragging the handle below this snaps to the rail, and dragging back out of
- * the rail snaps to the minimum expanded width. Nothing settles in the gap,
- * so the sidebar is always in one of its two designed shapes.
+ * Dragging the handle below this snaps to the icon rail, and dragging back
+ * out of the rail snaps to the minimum expanded width. Nothing settles in
+ * the gap, so the sidebar is always in one of its designed shapes.
  */
 export const SNAP_THRESHOLD = 140;
 
@@ -117,7 +121,7 @@ async function persistWidth(value: number, revision: number) {
 /** Resolves a raw drag width to whichever designed shape it lands in. */
 export function resolveDragWidth(value: number): { mode: SidebarMode; expanded: number } {
   if (!Number.isFinite(value) || value < SNAP_THRESHOLD) {
-    return { mode: PUT_AWAY, expanded: expandedWidth };
+    return { mode: "compact", expanded: expandedWidth };
   }
   return { mode: "default", expanded: clampExpanded(value) };
 }
@@ -241,8 +245,8 @@ function save(next: SidebarMode) {
   void commands.settingSet(MODE_SETTING, next);
 }
 
-/** The rail was once a shape a person picked; it is the hidden one now. */
-const chosen = (stored: SidebarMode): SidebarMode => (stored === "compact" ? PUT_AWAY : stored);
+/** The three stored shapes now match the three visible behaviors directly. */
+const chosen = (stored: SidebarMode): SidebarMode => stored;
 
 /** A stored preference reached this column: from here, or from elsewhere. */
 export function adoptMode(stored: SidebarMode) {
@@ -251,7 +255,25 @@ export function adoptMode(stored: SidebarMode) {
     if (next === saving.mode) {
       clearTimeout(saving.timer);
       saving = null;
+      return;
     }
+    // A stale preference echo must not undo a mode change made in Settings.
+    // When a different value arrives during our own save, confirm it against
+    // durable storage before treating it as the newer explicit choice.
+    const pending = saving;
+    void commands
+      .settingGet(MODE_SETTING)
+      .then((current) => {
+        if (saving !== pending || current !== next) return;
+        clearTimeout(pending.timer);
+        saving = null;
+        if (mode === next) return;
+        cancelSidebarResize();
+        mode = next;
+        desiredMode = next;
+        publish();
+      })
+      .catch(() => {});
     return;
   }
   cancelSidebarResize();
@@ -300,7 +322,7 @@ export function expandBriefly({ fullColumn = false }: { fullColumn?: boolean } =
 
 export function toggleMode() {
   cancelSidebarResize();
-  desiredMode = desiredMode === "default" ? PUT_AWAY : "default";
+  desiredMode = desiredMode === "hidden" ? "compact" : OTHER_VISIBLE_SHAPE[desiredMode];
   setMode(desiredMode);
 }
 

@@ -122,6 +122,13 @@
       <div style:height="8px" aria-hidden="true"></div>
     {/if}
     <ModeTabs compact />
+    {#if pageControls}<IconButton
+        icon={SidebarLeftIcon}
+        label={m.settings_expanded()}
+        size={15}
+        buttonSize={26}
+        onclick={ontoggle}
+      />{/if}
     {#if pageControls || search}<div class="flex items-center gap-0.5">
         <!-- Its menu acts on the page and the column's shape; Work has neither. -->
         {#if pageControls}<IconButton
@@ -154,7 +161,7 @@
         ><ModeTabs compact /></span
       >{:else if launcher}<span class="ms-1.5 flex"><SidebarSearch /></span>{:else}<IconButton
         icon={SidebarLeftIcon}
-        label={m.ui_compact_mode()}
+        label={compact ? m.settings_expanded() : m.ui_compact_mode()}
         onclick={ontoggle}
       />{/if}<span class="flex-1" aria-hidden="true"></span>
 

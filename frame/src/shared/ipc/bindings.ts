@@ -1325,7 +1325,12 @@ export type ClosedTabView = {
 	icon: IconRef | null,
 };
 
-export type CrossProfileSidebarNodeKindView = { type: "folder"; name: string } | { type: "tab"; title: string; profile_id: string; space_id: string; keep_alive: boolean };
+export type CrossProfileSidebarNodeKindView = { type: "folder"; name: string } | { type: "tab"; title: string; profile_id: string; space_id: string; keep_alive: boolean;
+/**
+ *  Origin-only opaque key for the fixed-raster favicon cache.
+ *  Cross-profile projection never carries a page URL.
+ */
+icon: IconRef | null };
 
 export type CrossProfileSidebarNodeView = {
 	id: string,

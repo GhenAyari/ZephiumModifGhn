@@ -3009,10 +3009,7 @@ mod essentials_per_space_tests {
             decode_snapshot(&current, 3).unwrap().keep_alive,
             state.keep_alive
         );
-        assert!(decode_snapshot(&current, 2)
-            .unwrap()
-            .keep_alive
-            .is_empty());
+        assert!(decode_snapshot(&current, 2).unwrap().keep_alive.is_empty());
 
         let mut legacy = serde_json::to_value(&state).unwrap();
         legacy.as_object_mut().unwrap().remove("keep_alive");
