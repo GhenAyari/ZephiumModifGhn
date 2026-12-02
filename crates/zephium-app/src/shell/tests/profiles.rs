@@ -190,7 +190,7 @@ fn rapid_profile_switching_retains_live_views() {
 
 #[test]
 fn keep_alive_is_scoped_bounded_and_released_on_close() {
-    let (mut shell, _engine, screen, _store) = browsed();
+    let (mut shell, _engine, screen, store) = browsed();
     let mut kept = Vec::new();
     for index in 0..super::super::view_lifecycle::KEEP_ALIVE_LIMIT {
         if index > 0 {
@@ -224,7 +224,7 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
     });
     assert_eq!(refused.outcome, OperationOutcome::Rejected);
     assert_eq!(refused.reason, OperationReason::ItemLimitReached);
-    assert!(!shell.residency.keep_alive.contains(&extra));
+    assert!(!shell.items.tab(extra).unwrap().keep_alive);
 
     assert_eq!(
         shell
@@ -239,7 +239,7 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
         shell.handle_operation(Command::Close(kept[0])).outcome,
         OperationOutcome::Rejected
     );
-    assert!(!shell.residency.keep_alive.contains(&kept[0]));
+    assert!(shell.items.tab(kept[0]).is_none());
     shell.handle_operation(Command::Activate(extra));
     assert!(
         last(&screen)
@@ -249,6 +249,7 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
             .unwrap()
             .keep_alive_available
     );
+    navigate_and_commit(&mut shell, extra, "kept.example");
     assert_eq!(
         shell
             .handle_operation(Command::SetTabKeepAlive {
@@ -258,6 +259,9 @@ fn keep_alive_is_scoped_bounded_and_released_on_close() {
             .outcome,
         OperationOutcome::Applied
     );
+    let saved = store.saved.lock().unwrap().clone().unwrap();
+    assert!(saved.items.iter().any(|item| item.id == extra));
+    assert!(saved.keep_alive.contains(&extra));
 }
 
 #[test]
@@ -294,7 +298,7 @@ fn keep_alive_refuses_foreign_and_private_tabs() {
             .outcome,
         OperationOutcome::Rejected
     );
-    assert!(shell.residency.keep_alive.is_empty());
+    assert!(!shell.items.tab(private).unwrap().keep_alive);
 }
 
 #[test]
@@ -537,8 +541,7 @@ fn a_profile_tombstone_clears_only_that_profiles_destination_entries() {
     shell.apply_profile_tombstone(work);
 
     assert!(shell.items.tab(work_tab).is_none());
-    assert!(!shell.residency.keep_alive.contains(&work_tab));
-    assert!(shell.residency.keep_alive.contains(&personal_tab));
+    assert!(shell.items.tab(personal_tab).unwrap().keep_alive);
     assert!(!shell.new_tab_destinations.contains_key(&work_tab));
     assert_eq!(
         shell

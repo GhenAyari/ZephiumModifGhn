@@ -62,6 +62,13 @@ impl Items {
         self.items.get(&id).and_then(Item::tab)
     }
 
+    pub fn keep_alive_count(&self) -> usize {
+        self.items
+            .values()
+            .filter(|item| item.tab().is_some_and(|tab| tab.keep_alive))
+            .count()
+    }
+
     /// Legacy QA Settings tabs are decoded so durable snapshots remain
     /// canonical, then retired by the Shell before its first projection.
     pub fn retired_settings_tab_ids(&self) -> Vec<ItemId> {
@@ -606,6 +613,14 @@ impl Items {
         if let Some(tab) = self.tab_mut(id) {
             tab.lifecycle = lifecycle;
         }
+    }
+
+    pub fn set_keep_alive(&mut self, id: ItemId, keep_alive: bool) -> bool {
+        let Some(tab) = self.tab_mut(id) else {
+            return false;
+        };
+        tab.keep_alive = keep_alive;
+        true
     }
 
     pub fn set_last_active(&mut self, id: ItemId, at_ms: u64) {

@@ -20,6 +20,7 @@ pub const MAX_SESSION_PROFILES: usize = 64;
 pub const MAX_SESSION_SPACES: usize = 512;
 pub const MAX_SESSION_ITEMS: usize = 1024;
 pub const MAX_RECENTLY_CLOSED_TABS: usize = 32;
+pub const MAX_KEEP_ALIVE_TABS: usize = 8;
 pub const MAX_SESSION_NAME_CHARS: usize = 256;
 pub const MAX_ITEM_TREE_DEPTH: usize = 64;
 pub const MAX_SPLIT_DEPTH: usize = 64;
@@ -37,6 +38,8 @@ pub struct SessionState {
     pub splits: Option<Pane>,
     #[serde(default)]
     pub recently_closed: Vec<PersistedClosedTab>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep_alive: Vec<ItemId>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -166,6 +169,17 @@ pub fn snapshot_with_recently_closed(
     };
     state.active_space = active_space;
     state.active_item = active_item.filter(|id| persisted(*id) && in_active_scope(*id));
+    state.keep_alive = state
+        .items
+        .iter()
+        .filter_map(|item| {
+            items
+                .tab(item.id)
+                .is_some_and(|tab| tab.keep_alive)
+                .then_some(item.id)
+        })
+        .take(MAX_KEEP_ALIVE_TABS)
+        .collect();
     state.splits = splits
         .filter(|tree| {
             active_space.is_some_and(|space| {
@@ -354,6 +368,17 @@ pub fn restore(state: SessionState) -> Restored {
             placement: i.placement,
             kind,
         });
+    }
+
+    let mut restored_keep_alive = HashSet::new();
+    for id in state.keep_alive.into_iter().take(MAX_KEEP_ALIVE_TABS) {
+        if restored_keep_alive.insert(id)
+            && items
+                .tab(id)
+                .is_some_and(|tab| tab.content == TabContent::Web)
+        {
+            items.set_keep_alive(id, true);
+        }
     }
 
     let active_space = state.active_space.filter(|id| spaces.get(*id).is_some());
@@ -565,6 +590,44 @@ mod tests {
         assert_eq!(restored.active_space, Some(space));
         assert_eq!(restored.splits, Some(tree));
         assert!(!restored.items.tab(a).unwrap().has_view());
+    }
+
+    #[test]
+    fn keep_alive_roundtrips_legacy_defaults_and_clamps_excess_deterministically() {
+        let (profiles, spaces, mut items, _profile, space) = seed();
+        for id in 10..20 {
+            items.insert_tab(ItemId::from(id), today(space));
+            navigate_and_commit(&mut items, ItemId::from(id), "example.com");
+            items.set_keep_alive(ItemId::from(id), true);
+        }
+        let snapshot = snapshot(
+            &profiles,
+            &spaces,
+            &items,
+            Some(space),
+            Some(ItemId::from(10)),
+            None,
+        );
+        let restored = restore(snapshot.clone());
+        assert_eq!(restored.items.keep_alive_count(), MAX_KEEP_ALIVE_TABS);
+        for id in 10..20 {
+            assert_eq!(
+                restored.items.tab(ItemId::from(id)).unwrap().keep_alive,
+                id < 10 + MAX_KEEP_ALIVE_TABS as u128
+            );
+        }
+        assert_eq!(canonicalize(snapshot.clone()), snapshot);
+
+        let mut legacy = serde_json::to_value(&snapshot).unwrap();
+        legacy.as_object_mut().unwrap().remove("keep_alive");
+        let decoded: SessionState = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.keep_alive.is_empty());
+        assert_eq!(restore(decoded).items.keep_alive_count(), 0);
+
+        let mut corrupt = snapshot;
+        corrupt.keep_alive = (10..30).map(ItemId::from).collect();
+        let restored = restore(corrupt);
+        assert_eq!(restored.items.keep_alive_count(), MAX_KEEP_ALIVE_TABS);
     }
 
     #[test]
@@ -995,6 +1058,7 @@ mod tests {
             active_item: Some(ItemId::from(10)),
             splits: Some(Pane::leaf(ItemId::from(10))),
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         };
         let restored = restore(state);
         assert!(restored.spaces.is_empty());
@@ -1083,12 +1147,14 @@ mod tests {
                 b: Box::new(Pane::Leaf(kept)),
             }),
             recently_closed: Vec::new(),
+            keep_alive: vec![kept, private_tab, ItemId::from(99)],
         };
 
         let clean = canonicalize(state);
         assert_eq!(clean.profiles.len(), 1);
         assert_eq!(clean.spaces.len(), 1);
         assert_eq!(clean.items.len(), 1);
+        assert_eq!(clean.keep_alive, vec![kept]);
         assert_eq!(
             clean.profiles[0].name.chars().count(),
             MAX_SESSION_NAME_CHARS

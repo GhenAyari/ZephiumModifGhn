@@ -9,6 +9,9 @@ import { TabProjectionModel } from "./tabs-model";
 
 const model = new TabProjectionModel();
 let state = $state.raw<ItemsState>(model.value);
+let sidebarFilter = $state<"all" | "current">("all");
+let sidebarFilterRevision = 0;
+let sidebarFilterLoaded = false;
 
 export const tabs = () => state.tabs;
 export const activeId = () => state.active;
@@ -19,6 +22,12 @@ export const activeSpaceId = () => state.active_space_id;
 export const activeSpace = () => state.spaces.find((space) => space.id === state.active_space_id);
 export const sidebarNodes = () => state.nodes;
 export const crossProfile = () => state.cross_profile ?? null;
+export const sidebarTabFilter = () => sidebarFilter;
+export function setSidebarTabFilter(value: "all" | "current") {
+  sidebarFilter = value;
+  sidebarFilterRevision += 1;
+  void settle(commands.settingSet("sidebar.tab-filter", value));
+}
 export const activeTab = (): TabView | undefined =>
   state.tabs.find((tab) => tab.id === state.active);
 
@@ -72,6 +81,20 @@ async function initialize(generation: number) {
     for (const stop of listeners) stop();
   };
   initialized = true;
+
+  if (!sidebarFilterLoaded) {
+    const revision = sidebarFilterRevision;
+    void commands
+      .settingGet("sidebar.tab-filter")
+      .then((saved) => {
+        if (generation !== lifecycle || revision !== sidebarFilterRevision) return;
+        sidebarFilter = saved === "current" ? "current" : "all";
+        sidebarFilterLoaded = true;
+      })
+      .catch(() => {
+        if (generation === lifecycle) sidebarFilterLoaded = true;
+      });
+  }
 
   // A cold first run can outrace Tauri setup. Preserve the bounded bootstrap
   // retry while allowing disposal to cancel further attempts.

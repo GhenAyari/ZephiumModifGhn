@@ -308,6 +308,7 @@ fn decode_v2(stored: StoredSession) -> Option<SessionState> {
         active_item,
         splits,
         recently_closed: Vec::new(),
+        keep_alive: Vec::new(),
     })
 }
 
@@ -404,6 +405,7 @@ fn decode_v1(v1: V1Session) -> Option<SessionState> {
         active_item,
         splits: None,
         recently_closed: Vec::new(),
+        keep_alive: Vec::new(),
     })
 }
 

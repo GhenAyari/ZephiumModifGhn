@@ -459,7 +459,7 @@ impl Shell {
                 title: tab.title.clone(),
                 profile_id: scope.profile.to_string(),
                 space_id: scope.space.to_string(),
-                keep_alive: self.residency.keep_alive.contains(&id),
+                keep_alive: tab.keep_alive,
             },
         };
         out.push(CrossProfileSidebarNodeView {
@@ -648,12 +648,12 @@ impl Shell {
         icon: Option<zephium_ipc::IconRef>,
     ) -> TabView {
         let mut view = tab_view(id, tab, icon, self.next_projection_revision());
-        view.keep_alive = self.residency.keep_alive.contains(&id);
+        view.keep_alive = tab.keep_alive;
         view.keep_alive_available = self
             .profile_of_item(id)
             .is_some_and(|profile| !self.incognito_profile(profile))
             && tab.content == zephium_core::item::TabContent::Web
-            && (view.keep_alive || self.residency.keep_alive.len() < KEEP_ALIVE_LIMIT);
+            && (view.keep_alive || self.items.keep_alive_count() < KEEP_ALIVE_LIMIT);
         view.zoom = self.zoom_view(id, tab);
         view.audio = (tab.audio.muted || tab.audio.shown()).then(|| zephium_ipc::TabAudioView {
             muted: tab.audio.muted,

@@ -653,7 +653,6 @@ impl Shell {
                 break;
             };
             self.recent_tabs.forget(item);
-            self.residency.keep_alive.remove(&item);
             self.tab_previews.forget(item);
             self.new_tab_destinations.remove(&item);
             self.sources.retain(|held| held != item);

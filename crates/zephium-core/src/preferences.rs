@@ -6,6 +6,7 @@ pub const KEYS: &[&str] = &[
     "search.custom-url",
     "search.suggestions",
     "sidebar.mode",
+    "sidebar.tab-filter",
     "sidebar.width",
     "ui.accent",
     "ui.material",
@@ -208,6 +209,7 @@ pub fn value_allowed(key: &str, value: &str) -> bool {
         "search.engine" => crate::search::SearchEngine::from_id(value).is_some(),
         "appearance" => matches!(value, "system" | "light" | "dark"),
         "sidebar.mode" => matches!(value, "default" | "compact" | "hidden"),
+        "sidebar.tab-filter" => matches!(value, "current" | "all"),
         "sidebar.width" => value
             .parse::<u16>()
             .is_ok_and(|width| (180..=460).contains(&width) && value == width.to_string()),
@@ -490,6 +492,10 @@ mod tests {
     #[test]
     fn settings_are_closed_and_values_are_bounded() {
         assert!(value_allowed("sidebar.mode", "compact"));
+        assert!(KEYS.contains(&"sidebar.tab-filter"));
+        assert!(value_allowed("sidebar.tab-filter", "current"));
+        assert!(value_allowed("sidebar.tab-filter", "all"));
+        assert!(!value_allowed("sidebar.tab-filter", "personal-profile-id"));
         assert!(KEYS.contains(&"sidebar.width"));
         for width in ["180", "240", "360", "460"] {
             assert!(value_allowed("sidebar.width", width));

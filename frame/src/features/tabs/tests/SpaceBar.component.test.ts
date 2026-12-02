@@ -27,6 +27,8 @@ vi.mock("$shared/ipc/bindings", async () => {
   const ok = async () => ({ accepted: true, operation_id: null });
   return mockBindings({
     tabsBootstrap: async () => {},
+    settingGet: async () => null,
+    settingSet: ok,
     tabsOpen: native.open.mockImplementation(ok),
     tabsClose: native.close.mockImplementation(ok),
     tabsActivateInProfile: native.activate.mockImplementation(ok),
@@ -140,9 +142,7 @@ test("all profiles shows foreign tabs while retaining the hidden active presenta
   expect(native.activate).toHaveBeenCalledWith("window-a", "p", expect.any(String), "b", "tab-b");
   expect(tabs.activeId()).toBe("a");
 
-  const filter = screen.container.querySelector<HTMLSelectElement>("#sidebar-profile-filter")!;
-  filter.value = "current";
-  filter.dispatchEvent(new Event("change", { bubbles: true }));
+  await userEvent.click(screen.getByRole("radio", { name: "Current", exact: true }));
   await expect
     .poll(() => screen.container.querySelectorAll("[data-cross-profile-tab-id]").length)
     .toBe(0);

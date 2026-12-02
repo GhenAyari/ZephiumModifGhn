@@ -24,6 +24,8 @@ const harness = vi.hoisted(() => {
       accepted: true,
       operation_id: null,
     })),
+    settingGet: vi.fn(async () => null as string | null),
+    settingSet: vi.fn(async () => ({ accepted: true, operation_id: null })),
     settle: vi.fn(async (admission: Promise<unknown>) => {
       await admission;
       return { outcome: "applied" };
@@ -37,6 +39,8 @@ vi.mock("$shared/ipc/bindings", async () => {
   const { mockBindings } = await import("$shared/testing/bindings");
   return mockBindings({
     tabsBootstrap: harness.tabsBootstrap,
+    settingGet: harness.settingGet,
+    settingSet: harness.settingSet,
     tabsOpen: vi.fn(),
     tabsActivate: vi.fn(),
     tabsActivateInProfile: harness.tabsActivateInProfile,
@@ -116,6 +120,9 @@ describe("Svelte tab state lifecycle", () => {
     delete harness.listeners.presentation;
     harness.flushSync.mockClear();
     harness.tabsBootstrap.mockClear();
+    harness.settingGet.mockReset();
+    harness.settingGet.mockResolvedValue(null);
+    harness.settingSet.mockClear();
     harness.tabsActivateInProfile.mockReset();
     harness.tabsActivateInProfile.mockImplementation(async () => ({
       accepted: true,
@@ -228,6 +235,18 @@ describe("Svelte tab state lifecycle", () => {
       20,
       expect.objectContaining({ keep_alive_eligible: false }),
     );
+    state.dispose();
+  });
+
+  it("loads and persists the Current or All Tabs filter without switching profiles", async () => {
+    harness.settingGet.mockResolvedValue("current");
+    const state = await import("../tabs.svelte");
+    await state.init();
+    await vi.waitFor(() => expect(state.sidebarTabFilter()).toBe("current"));
+    state.setSidebarTabFilter("all");
+    expect(state.sidebarTabFilter()).toBe("all");
+    expect(harness.settingSet).toHaveBeenCalledWith("sidebar.tab-filter", "all");
+    expect(harness.tabsActivateInProfile).not.toHaveBeenCalled();
     state.dispose();
   });
 

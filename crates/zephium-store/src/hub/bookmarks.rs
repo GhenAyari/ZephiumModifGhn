@@ -892,6 +892,7 @@ mod tests {
             active_item: None,
             splits: None,
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         })
         .unwrap();
         (hub, profile)

@@ -331,6 +331,7 @@ fn sample() -> SessionState {
             b: Box::new(Pane::Leaf(ItemId::from(11))),
         }),
         recently_closed: Vec::new(),
+        keep_alive: Vec::new(),
     }
 }
 
@@ -3285,6 +3286,7 @@ fn maximum_valid_session_fits_snapshot_budget() {
         active_item: Some(ItemId::from(100)),
         splits: None,
         recently_closed: Vec::new(),
+        keep_alive: Vec::new(),
     });
     let encoded = serde_json::to_vec(&state).unwrap();
     assert!(
@@ -3743,6 +3745,7 @@ fn profile_deletion_rejects_a_hard_link_to_another_profile_database() {
         active_item: None,
         splits: None,
         recently_closed: Vec::new(),
+        keep_alive: Vec::new(),
     };
     assert_eq!(
         hub.authorize_profile_deletion(deleted, &filtered).unwrap(),

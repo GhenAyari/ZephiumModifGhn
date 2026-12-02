@@ -28,6 +28,8 @@ struct BoundedSessionState {
     splits: Option<bounded_json::BoundedPane>,
     #[serde(default, deserialize_with = "deserialize_bounded_recently_closed")]
     recently_closed: Vec<BoundedClosedTab>,
+    #[serde(default, deserialize_with = "deserialize_bounded_keep_alive")]
+    keep_alive: Vec<ItemId>,
 }
 
 #[derive(serde::Deserialize)]
@@ -175,6 +177,15 @@ where
     })
 }
 
+fn deserialize_bounded_keep_alive<'de, D>(deserializer: D) -> Result<Vec<ItemId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // Bound damaged snapshots by the maximum item count, then deterministically
+    // clamp to the user-facing Keep Alive limit during conversion.
+    bounded_json::deserialize_bounded_vec(deserializer, MAX_SESSION_ITEMS, |_| true)
+}
+
 impl BoundedSessionState {
     /// `version` is the schema the snapshot was saved under, which decides
     /// whose Essentials its items name: a space's (2), or a profile's (1).
@@ -273,6 +284,14 @@ impl BoundedSessionState {
                     position: None,
                 })
                 .collect(),
+            keep_alive: if version >= 3 {
+                self.keep_alive
+                    .into_iter()
+                    .take(zephium_core::session::MAX_KEEP_ALIVE_TABS)
+                    .collect()
+            } else {
+                Vec::new()
+            },
         })
     }
 }
@@ -553,6 +572,7 @@ mod qa_settings_recovery_tests {
             active_item: Some(ItemId::from(704)),
             splits: None,
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         }
     }
 
@@ -2776,6 +2796,7 @@ mod essentials_per_space_tests {
             active_item: Some(ItemId::from(22)),
             splits: None,
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         }
     }
 
@@ -2966,12 +2987,39 @@ mod essentials_per_space_tests {
     fn a_schema_is_read_only_in_the_form_it_wrote() {
         let state = session(SECOND);
         let version_one = as_saved_by_version_one(&state);
-        let version_two = serde_json::to_string(&state).unwrap();
+        let version_three = serde_json::to_string(&state).unwrap();
 
         assert!(decode_snapshot(&version_one, 1).is_some());
-        assert!(decode_snapshot(&version_two, 2).is_some());
+        assert!(decode_snapshot(&version_three, 3).is_some());
+        assert!(decode_snapshot(&version_three, 2).is_some());
         assert!(decode_snapshot(&version_one, 2).is_none());
-        assert!(decode_snapshot(&version_two, 1).is_none());
+        assert!(decode_snapshot(&version_three, 1).is_none());
+    }
+
+    #[test]
+    fn keep_alive_snapshot_field_roundtrips_and_legacy_defaults_empty() {
+        let mut hub = Hub::in_memory().unwrap();
+        let mut state = session(HOME);
+        state.keep_alive = vec![ItemId::from(22)];
+        let state = zephium_core::session::canonicalize(state);
+        hub.save(&state).unwrap();
+        assert_eq!(hub.load().unwrap().unwrap().keep_alive, state.keep_alive);
+        let current = serde_json::to_string(&state).unwrap();
+        assert_eq!(
+            decode_snapshot(&current, 3).unwrap().keep_alive,
+            state.keep_alive
+        );
+        assert!(decode_snapshot(&current, 2)
+            .unwrap()
+            .keep_alive
+            .is_empty());
+
+        let mut legacy = serde_json::to_value(&state).unwrap();
+        legacy.as_object_mut().unwrap().remove("keep_alive");
+        assert!(decode_snapshot(&legacy.to_string(), 3)
+            .unwrap()
+            .keep_alive
+            .is_empty());
     }
 
     #[test]

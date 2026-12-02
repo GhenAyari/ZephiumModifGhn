@@ -383,6 +383,8 @@
   "section_tabs": "Tabs",
   "section_tabs_description": "How tabs open, close and tidy themselves.",
   "section_profiles": "Profiles",
+  "sidebar_filter_current": "Current",
+  "sidebar_filter_all_tabs": "All Tabs",
   "section_profiles_description": "Separate sign-ins, history and tabs for each part of your life.",
   "section_search": "Search",
   "section_search_description": "Find what you need, your way.",

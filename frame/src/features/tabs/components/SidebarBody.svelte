@@ -4,6 +4,7 @@
   import { Add01Icon } from "@hugeicons/core-free-icons";
   import { tabs } from "$domain/tabs";
   import Icon from "$shared/ui/Icon";
+  import SegmentedControl from "$shared/ui/SegmentedControl";
   import type { SidebarEntry } from "../lib/sidebar-model";
   import TabList from "./TabList.svelte";
   import TabSelectionBar from "./TabSelectionBar.svelte";
@@ -41,23 +42,18 @@
   let todayOrder = $state.raw<string[]>([]);
   const rangeOrder = $derived([...pinnedOrder, ...todayOrder]);
   let spacePanelOpen = $state(false);
-  let profileFilter = $state("all");
+  const profileFilter = $derived(tabs.sidebarTabFilter());
   const profileGroups = $derived(tabs.crossProfile()?.profiles ?? []);
   const allMode = $derived(
     !splitting &&
       tabs.profile()?.kind !== "incognito" &&
       profileGroups.length > 1 &&
-      profileFilter !== "current" &&
-      profileFilter !== tabs.profile()?.id,
+      profileFilter === "all",
   );
-  $effect(() => {
-    if (
-      profileFilter !== "all" &&
-      profileFilter !== "current" &&
-      !profileGroups.some((group) => group.id === profileFilter)
-    )
-      profileFilter = "all";
-  });
+  const filterOptions = [
+    { value: "current", label: m.sidebar_filter_current() },
+    { value: "all", label: m.sidebar_filter_all_tabs() },
+  ];
 
   // Private browsing keeps one space, so it has no switcher.
   const spaced = $derived(tabs.profile()?.kind !== "incognito" && tabs.activeSpace() !== undefined);
@@ -108,18 +104,14 @@
 <!-- Opening a tab never scrolls away with the tabs it adds to. -->
 {#if tabs.profile()?.kind !== "incognito" && profileGroups.length > 1}
   <div class="profile-filter">
-    <label for="sidebar-profile-filter">{m.section_profiles()}</label>
-    <select
-      id="sidebar-profile-filter"
+    <SegmentedControl
+      label={m.section_profiles()}
+      options={filterOptions}
       value={profileFilter}
-      onchange={(event) => (profileFilter = event.currentTarget.value)}
-    >
-      <option value="all">{m.tool_all()}</option>
-      <option value="current">{m.settings_current_profile()}</option>
-      {#each profileGroups as group (group.id)}
-        <option value={group.id}>{group.name} · {group.id.slice(-4)}</option>
-      {/each}
-    </select>
+      size="compact"
+      full
+      onchange={(value) => tabs.setSidebarTabFilter(value === "current" ? "current" : "all")}
+    />
     {#if allMode}
       <button
         type="button"
@@ -229,20 +221,6 @@
     font-size: 11px;
   }
 
-  .profile-filter label {
-    padding-inline: 8px;
-  }
-
-  .profile-filter select {
-    min-width: 0;
-    flex: 1;
-    border: 0;
-    border-radius: var(--radius-row);
-    background: transparent;
-    color: var(--color-label-secondary);
-    font: inherit;
-  }
-
   .filter-new-tab {
     display: grid;
     place-items: center;
@@ -254,7 +232,6 @@
     color: var(--color-muted);
   }
 
-  .profile-filter select:focus-visible,
   .filter-new-tab:focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;

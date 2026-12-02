@@ -376,6 +376,7 @@ fn qa_settings_tab_is_dropped_and_first_bootstrap_opens_a_usable_new_tab() {
             active_item: Some(settings),
             splits: None,
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         })),
         ..Default::default()
     });
@@ -463,6 +464,7 @@ fn bootstrap_never_creates_views_for_foreign_focus_or_split_references() {
                 b: Box::new(Pane::Leaf(sibling)),
             }),
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         })),
         ..Default::default()
     });

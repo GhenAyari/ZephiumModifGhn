@@ -159,6 +159,7 @@ fn items_projection_is_one_ordered_authoritative_focused_sidebar_snapshot() {
                 b: Box::new(Pane::Leaf(today_root)),
             }),
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         })),
         ..Default::default()
     });

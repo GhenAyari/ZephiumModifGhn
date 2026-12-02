@@ -117,6 +117,7 @@ fn register(hub: &mut Hub) {
         active_item: None,
         splits: None,
         recently_closed: vec![],
+        keep_alive: vec![],
     })
     .unwrap();
 }

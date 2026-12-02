@@ -1423,6 +1423,7 @@ fn keyboard_selection_walks_the_sidebar_from_favorites_through_pinned_folders() 
             active_item: Some(today_first),
             splits: None,
             recently_closed: Vec::new(),
+            keep_alive: Vec::new(),
         })),
         ..Default::default()
     });
